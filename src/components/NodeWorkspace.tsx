@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Background,
   BaseEdge,
   Controls,
   EdgeLabelRenderer,
@@ -25,16 +24,15 @@ import {
   type VideoAssetDoc,
   type WorkspaceDoc,
 } from '../types/autoport';
-import { PlatformLogo } from './PlatformLogos';
+import { LaunchOverlay } from './LaunchOverlay';
 import { PlatformSettingsDrawer } from './PlatformSettingsDrawer';
 import { PublishConfirmModal } from './PublishConfirmModal';
-import { VideoComposerPanel, type ComposerSubmission } from './VideoComposerPanel';
-import {
-  PlatformNode,
-  getPlatformStatusMeta,
-  type PlatformFlowNode,
-} from './nodes/PlatformNode';
-import { VideoNode, type VideoFlowNode } from './nodes/VideoNode';
+import { Sky, PlaneShape, bangkokMinutes, minutesOf, useNow } from './Sky';
+import { VideoComposerPanel } from './VideoComposerPanel';
+import { useComposer, type ComposerSubmission } from '../hooks/useComposer';
+import { utcIsoToBangkokParts } from '../utils/scheduling';
+import { PlatformCard, PlatformNode, type PlatformFlowNode } from './nodes/PlatformNode';
+import { LaunchButton, VideoCard, VideoNode, type VideoFlowNode } from './nodes/VideoNode';
 
 type AnyFlowNode = VideoFlowNode | PlatformFlowNode;
 
@@ -46,7 +44,6 @@ function AutoportEdge({
   targetY,
   sourcePosition,
   targetPosition,
-  style,
   data,
 }: EdgeProps) {
   const [edgePath, labelX, labelY] = getBezierPath({
@@ -57,36 +54,59 @@ function AutoportEdge({
     targetY,
     targetPosition,
   });
-
-  const onRemove = (data as { onRemove?: (edgeId: string) => void } | undefined)?.onRemove;
+  const { onRemove, color, speed } = data as {
+    onRemove: (edgeId: string) => void;
+    color: string;
+    speed: number;
+  };
+  const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   return (
     <>
-      <BaseEdge id={id} path={edgePath} style={style} />
+      <path d={edgePath} fill="none" stroke="#14183A" strokeOpacity={0.22} strokeWidth={9} strokeLinecap="round" />
+      <BaseEdge
+        id={id}
+        path={edgePath}
+        interactionWidth={28}
+        className="contrail"
+        style={{ stroke: color, strokeWidth: 5, strokeLinecap: 'round' }}
+      />
+      {!still && (
+        <g key={speed}>
+          <PlaneShape scale={1.15} />
+          <animateMotion dur={`${speed}s`} repeatCount="indefinite" rotate="auto" path={edgePath} />
+        </g>
+      )}
       <EdgeLabelRenderer>
-        <div
+        <button
+          type="button"
+          onClick={() => onRemove(id)}
+          aria-label="ลบเส้นเชื่อม"
+          title="ลบเส้นเชื่อม"
           style={{
             position: 'absolute',
             transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)`,
             pointerEvents: 'all',
           }}
-          className="nodrag nopan"
+          className="nodrag nopan w-8 h-8 rounded-full bg-white text-muted hover:text-coral grid place-items-center shadow-lg opacity-60 hover:opacity-100 focus-visible:opacity-100 transition-opacity"
         >
-          {onRemove && (
-            <button
-              type="button"
-              onClick={() => onRemove(id)}
-              aria-label="ลบเส้นเชื่อม"
-              title="ลบเส้นเชื่อม"
-              className="w-6 h-6 rounded-full bg-slate-900 border border-slate-700 hover:border-rose-500 hover:text-rose-400 text-slate-300 flex items-center justify-center shadow transition-colors"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
-        </div>
+          <X className="w-4 h-4" />
+        </button>
       </EdgeLabelRenderer>
     </>
   );
+}
+
+function useIsDesktop() {
+  const query = '(min-width: 1024px)';
+  const [is, setIs] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(query);
+    const on = () => setIs(mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
+  return is;
 }
 
 const nodeTypes: NodeTypes = {
@@ -125,8 +145,21 @@ export function NodeWorkspace({
 
   const [positions, setPositions] = useState(workspace.nodePositions);
   const [activePlatforms, setActivePlatforms] = useState<PlatformId[]>(workspace.activePlatforms);
-  const [viewport, setViewport] = useState<Viewport>(workspace.viewport);
   const [recurringSlots, setRecurringSlots] = useState(workspace.recurringSlots);
+
+  const [launched, setLaunched] = useState<{ text: string; platforms: PlatformId[] } | null>(null);
+  const isDesktop = useIsDesktop();
+  const now = useNow();
+
+  const composer = useComposer({
+    uid,
+    videos,
+    setVideos,
+    jobs,
+    activePlatforms,
+    connections,
+    recurringSlots,
+  });
 
   const popupRef = useRef<Window | null>(null);
   const pollTimerRef = useRef<number | null>(null);
@@ -134,7 +167,6 @@ export function NodeWorkspace({
   useEffect(() => {
     setPositions(workspace.nodePositions);
     setActivePlatforms(workspace.activePlatforms);
-    setViewport(workspace.viewport);
     setRecurringSlots(workspace.recurringSlots);
   }, [workspace]);
 
@@ -315,134 +347,90 @@ export function NodeWorkspace({
   const handleTogglePlatform = (platform: PlatformId) => {
     const conn = connections[platform];
     if (conn?.status !== 'connected') {
-      onNotify({
-        type: 'error',
-        text: `กรุณาเชื่อมต่อบัญชี ${PLATFORM_LABELS[platform]} ก่อนเปิดใช้งานปลายทางนี้`,
-      });
+      // ยังไม่ได้เชื่อม: พาไปเชื่อมเลย
+      if (conn?.hasCredentials) void handleConnect(platform);
+      else setSettingsPlatform(platform);
       return;
     }
-    setActivePlatforms((prev) => {
-      const next = prev.includes(platform)
-        ? prev.filter((p) => p !== platform)
-        : [...prev, platform];
-      onSaveWorkspace({ activePlatforms: next });
-      return next;
-    });
+    const next = activePlatforms.includes(platform)
+      ? activePlatforms.filter((p) => p !== platform)
+      : [...activePlatforms, platform];
+    setActivePlatforms(next);
+    onSaveWorkspace({ activePlatforms: next });
   };
+
+  const handleLaunch = () => {
+    const next = composer.next;
+    if (!next) {
+      setPendingSubmission(composer.buildSubmission());
+      return;
+    }
+    if (next.step === 'platform') {
+      onNotify({ type: 'info', text: 'เปิดสวิตช์ปลายทาง หรือลากเส้นจากคลิปไปหาแพลตฟอร์มที่อยากโพสต์' });
+      return;
+    }
+    composer.setStep(next.step);
+    document.getElementById('composer-panel')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  };
+
+  // ท้องฟ้าตามเวลาที่จะโพสต์
+  const skyMinutes =
+    composer.scheduleMode === 'now' || composer.plan.error
+      ? bangkokMinutes(now)
+      : minutesOf(utcIsoToBangkokParts(composer.plan.times[0]).time);
 
   // Determine edge status color from latest active/recent job per platform
   const edgeStateByPlatform = useMemo(() => {
-    const map: Partial<Record<PlatformId, { stroke: string; animated: boolean }>> = {};
+    const map: Partial<Record<PlatformId, { color: string; speed: number }>> = {};
     for (const p of PLATFORM_ORDER) {
-      const latest = jobs.find((j) => j.platform === p);
-      if (!latest || latest.status === 'scheduled' || latest.status === 'cancelled') {
-        map[p] = { stroke: '#64748B', animated: false };
-      } else if (latest.status === 'processing') {
-        map[p] = { stroke: '#38BDF8', animated: true };
-      } else if (latest.status === 'published') {
-        map[p] = { stroke: '#16A34A', animated: false };
-      } else {
-        map[p] = { stroke: '#DC2626', animated: false };
-      }
+      const mine = jobs.filter((j) => j.platform === p);
+      const status = mine.some((j) => j.status === 'processing') ? 'processing' : mine[0]?.status;
+      map[p] =
+        status === 'processing'
+          ? { color: '#FFC72C', speed: 1.8 }
+          : status === 'published'
+            ? { color: '#9BFFCF', speed: 6 }
+            : status === 'failed'
+              ? { color: '#FF9AA9', speed: 6 }
+              : { color: '#FFFFFF', speed: 6 };
     }
     return map;
   }, [jobs]);
 
-  const flowNodes: AnyFlowNode[] = useMemo(
-    () => [
-      {
-        id: 'video',
-        type: 'videoNode',
-        position: positions.video,
-        data: {
-          uid,
-          videos,
-          setVideos,
-          activePlatforms,
-          connections,
-          recurringSlots,
-          onChangeRecurringSlots: handleChangeRecurringSlots,
-          onRefreshTikTokCreatorInfo: handleRefreshTikTokCreatorInfo,
-          onStartPublish: setPendingSubmission,
-        },
-      },
-      {
-        id: 'facebook',
+  const platformProps = (platform: PlatformId) => ({
+    platform,
+    connection: connections[platform],
+    connecting: connectingPlatform === platform,
+    active: activePlatforms.includes(platform),
+    onConnect: handleConnect,
+    onToggle: handleTogglePlatform,
+    onOpenSettings: setSettingsPlatform,
+    onSelectFacebookPage: handleSelectFacebookPage,
+  });
+
+  const flowNodes: AnyFlowNode[] = [
+    {
+      id: 'video',
+      type: 'videoNode',
+      width: 470,
+      initialHeight: 420,
+      position: positions.video,
+      data: { c: composer, onTogglePlatform: handleTogglePlatform, onLaunch: handleLaunch },
+    },
+    ...PLATFORM_ORDER.map(
+      (platform): PlatformFlowNode => ({
+        id: platform,
         type: 'platformNode',
-        position: positions.facebook,
+        width: 270,
+        initialHeight: 200,
+        position: positions[platform],
         data: {
-          platform: 'facebook',
-          side: 'left',
-          connection: connections.facebook,
-          connecting: connectingPlatform === 'facebook',
-          onConnect: handleConnect,
-          onDisconnect: handleDisconnect,
-          onOpenSettings: setSettingsPlatform,
-          onSelectFacebookPage: handleSelectFacebookPage,
+          ...platformProps(platform),
+          side: platform === 'facebook' || platform === 'instagram' ? 'left' : 'right',
         },
-      },
-      {
-        id: 'instagram',
-        type: 'platformNode',
-        position: positions.instagram,
-        data: {
-          platform: 'instagram',
-          side: 'left',
-          connection: connections.instagram,
-          connecting: connectingPlatform === 'instagram',
-          onConnect: handleConnect,
-          onDisconnect: handleDisconnect,
-          onOpenSettings: setSettingsPlatform,
-          onSelectFacebookPage: handleSelectFacebookPage,
-        },
-      },
-      {
-        id: 'youtube',
-        type: 'platformNode',
-        position: positions.youtube,
-        data: {
-          platform: 'youtube',
-          side: 'right',
-          connection: connections.youtube,
-          connecting: connectingPlatform === 'youtube',
-          onConnect: handleConnect,
-          onDisconnect: handleDisconnect,
-          onOpenSettings: setSettingsPlatform,
-          onSelectFacebookPage: handleSelectFacebookPage,
-        },
-      },
-      {
-        id: 'tiktok',
-        type: 'platformNode',
-        position: positions.tiktok,
-        data: {
-          platform: 'tiktok',
-          side: 'right',
-          connection: connections.tiktok,
-          connecting: connectingPlatform === 'tiktok',
-          onConnect: handleConnect,
-          onDisconnect: handleDisconnect,
-          onOpenSettings: setSettingsPlatform,
-          onSelectFacebookPage: handleSelectFacebookPage,
-        },
-      },
-    ],
-    [
-      positions,
-      uid,
-      videos,
-      setVideos,
-      activePlatforms,
-      connections,
-      recurringSlots,
-      handleChangeRecurringSlots,
-      handleRefreshTikTokCreatorInfo,
-      connectingPlatform,
-      handleConnect,
-      handleDisconnect,
-      handleSelectFacebookPage,
-    ],
-  );
+      }),
+    ),
+  ];
 
   const handleRemoveEdge = useCallback(
     (edgeId: string) => {
@@ -459,7 +447,7 @@ export function NodeWorkspace({
   const flowEdges: Edge[] = useMemo(() => {
     return activePlatforms.map((plat) => {
       const sideHandle = plat === 'facebook' || plat === 'instagram' ? 'source-left' : 'source-right';
-      const visuals = edgeStateByPlatform[plat] || { stroke: '#64748B', animated: false };
+      const visuals = edgeStateByPlatform[plat] || { color: '#FFFFFF', speed: 6 };
       return {
         id: `edge-${plat}`,
         source: 'video',
@@ -467,14 +455,7 @@ export function NodeWorkspace({
         target: plat,
         targetHandle: `target-${plat}`,
         type: 'autoportEdge',
-        animated: visuals.animated,
-        style: {
-          stroke: visuals.stroke,
-          strokeWidth: 2.5,
-        },
-        data: {
-          onRemove: handleRemoveEdge,
-        },
+        data: { onRemove: handleRemoveEdge, ...visuals },
       };
     });
   }, [activePlatforms, edgeStateByPlatform, handleRemoveEdge]);
@@ -535,185 +516,93 @@ export function NodeWorkspace({
     [onSaveWorkspace],
   );
 
+  const panel = (
+    <VideoComposerPanel
+      c={composer}
+      onChangeRecurringSlots={handleChangeRecurringSlots}
+      onRefreshTikTokCreatorInfo={handleRefreshTikTokCreatorInfo}
+    />
+  );
+
   return (
-    <div className="relative flex-1 flex flex-col min-h-0">
-      {/* Desktop Interactive Node Canvas */}
-      <div
-        data-testid="desktop-node-canvas"
-        className="hidden md:block flex-1 w-full h-full min-h-[680px]"
-      >
-        <ReactFlow
-          nodes={flowNodes}
-          edges={flowEdges}
-          nodeTypes={nodeTypes}
-          edgeTypes={edgeTypes}
-          defaultViewport={viewport}
-          onMoveEnd={(_evt, vp) => {
-            setViewport(vp);
-            onSaveWorkspace({ viewport: vp });
-          }}
-          onNodesChange={handleNodesChange}
-          onConnect={handleConnectEdge}
-          onEdgesDelete={handleEdgesDelete}
-          isValidConnection={(conn) => {
-            const target = conn.target as PlatformId;
-            return conn.source === 'video' && connections[target]?.status === 'connected';
-          }}
-          fitView
-          fitViewOptions={{ padding: 0.16 }}
-          minZoom={0.45}
-          maxZoom={1.5}
-          proOptions={{ hideAttribution: true }}
-        >
-          <Background color="#1E293B" gap={24} size={1} />
-          <Controls />
-        </ReactFlow>
-
-        {/* Legend Strip (Bottom-Left) */}
-        <div className="pointer-events-none absolute bottom-4 left-16 z-10 flex items-center gap-4 px-3.5 py-2 rounded-lg bg-[#111827]/95 border border-slate-800 text-[11px] text-slate-300">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-3 h-0.5 bg-slate-500 inline-block" /> พร้อม
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-3 h-0.5 bg-sky-400 inline-block" /> กำลังโพสต์
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-3 h-0.5 bg-emerald-500 inline-block" /> สำเร็จ
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-3 h-0.5 bg-rose-500 inline-block" /> ผิดพลาด
-          </span>
-        </div>
-      </div>
-
-      {/* Mobile Stacked Card Layout */}
-      <div
-        data-testid="mobile-card-workspace"
-        className="md:hidden flex-1 overflow-y-auto p-4 space-y-5"
-      >
-        <section className="space-y-3">
-          <h2 className="font-display text-sm font-semibold text-slate-200">
-            1. เลือกแพลตฟอร์มปลายทาง
-          </h2>
-          <div className="space-y-2.5">
-            {PLATFORM_ORDER.map((plat) => {
-              const conn = connections[plat];
-              const isConnected = conn?.status === 'connected';
-              const isEnabled = activePlatforms.includes(plat);
-              const meta = getPlatformStatusMeta(conn);
-              const StatusIcon = meta.icon;
-
-              return (
-                <div
-                  key={plat}
-                  className="bg-[#111827] border border-slate-800 rounded-xl p-3.5 space-y-3"
-                >
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <PlatformLogo platform={plat} className="w-6 h-6 shrink-0" />
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-slate-100">
-                          {PLATFORM_LABELS[plat]}
-                        </p>
-                        <p className={`text-xs flex items-center gap-1 ${meta.tone}`}>
-                          <StatusIcon className="w-3.5 h-3.5 shrink-0" />
-                          <span className="truncate">
-                            {isConnected ? conn?.accountName || meta.label : meta.label}
-                          </span>
-                        </p>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={isEnabled}
-                      aria-label={`เปิดหรือปิดการโพสต์ไป ${PLATFORM_LABELS[plat]}`}
-                      onClick={() => handleTogglePlatform(plat)}
-                      className={`w-11 h-6 rounded-full p-0.5 transition-colors shrink-0 ${
-                        isEnabled ? 'bg-sky-500' : 'bg-slate-700'
-                      }`}
-                    >
-                      <span
-                        className={`block w-5 h-5 rounded-full bg-white transition-transform ${
-                          isEnabled ? 'translate-x-5' : 'translate-x-0'
-                        }`}
-                      />
-                    </button>
-                  </div>
-
-                  {plat === 'facebook' && isConnected && (
-                    <select
-                      aria-label="เลือกเพจ Facebook"
-                      value={conn?.selectedPageId || ''}
-                      onChange={(e) => handleSelectFacebookPage(e.target.value)}
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-100"
-                    >
-                      {conn?.pages?.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-
-                  <div className="flex items-center gap-2">
-                    {isConnected ? (
-                      <button
-                        type="button"
-                        onClick={() => handleDisconnect(plat)}
-                        className="flex-1 py-2 rounded-lg bg-slate-800 text-xs font-medium text-slate-200"
-                      >
-                        ยกเลิกเชื่อมต่อ
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={!conn?.hasCredentials || connectingPlatform === plat}
-                        onClick={() => handleConnect(plat)}
-                        className="flex-1 py-2 rounded-lg bg-sky-500 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 text-xs font-semibold"
-                      >
-                        {connectingPlatform === plat ? 'กำลังเชื่อมต่อ...' : 'เชื่อมต่อบัญชี'}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setSettingsPlatform(plat)}
-                      className="px-3.5 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs font-medium text-slate-200"
-                    >
-                      ตั้งค่า
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
+    <Sky minutes={skyMinutes} className="relative flex-1 min-h-0 min-w-0 w-full">
+      {isDesktop ? (
+        <div className="absolute inset-0 flex pt-[84px]">
+          <div data-testid="desktop-node-canvas" className="relative flex-1 min-w-0">
+            <ReactFlow
+              nodes={flowNodes}
+              edges={flowEdges}
+              nodeTypes={nodeTypes}
+              edgeTypes={edgeTypes}
+              onMoveEnd={(evt, vp: Viewport) => {
+                if (evt) onSaveWorkspace({ viewport: vp });
+              }}
+              onNodesChange={handleNodesChange}
+              onConnect={handleConnectEdge}
+              onEdgesDelete={handleEdgesDelete}
+              isValidConnection={(conn) =>
+                conn.source === 'video' &&
+                connections[conn.target as PlatformId]?.status === 'connected'
+              }
+              fitView
+              fitViewOptions={{ padding: '3%', maxZoom: 1.1 }}
+              minZoom={0.4}
+              maxZoom={1.5}
+              proOptions={{ hideAttribution: true }}
+            >
+              <Controls showInteractive={false} />
+            </ReactFlow>
           </div>
-        </section>
+          <aside className="sheet w-[350px] xl:w-[392px] shrink-0 mr-4 mb-4 overflow-hidden flex flex-col">
+            {panel}
+          </aside>
+        </div>
+      ) : (
+        <div data-testid="mobile-card-workspace" className="absolute inset-0 overflow-y-auto pt-[76px]">
+          <div className="relative max-w-xl mx-auto px-4 pb-28 space-y-4">
+            <section className="sheet">
+              <VideoCard c={composer} onTogglePlatform={handleTogglePlatform} onLaunch={handleLaunch} />
+            </section>
+            <section className="sheet overflow-hidden">{panel}</section>
+            <section className="space-y-3">
+              {PLATFORM_ORDER.map((p) => (
+                <div key={p} className="sheet">
+                  <PlatformCard {...platformProps(p)} />
+                </div>
+              ))}
+            </section>
+          </div>
+          <div className="fixed bottom-0 inset-x-0 z-20 bg-white p-3 pb-4 rounded-t-3xl shadow-[0_-12px_30px_-12px_rgb(20_24_58_/_0.5)]">
+            <div className="max-w-xl mx-auto">
+              <LaunchButton c={composer} onLaunch={handleLaunch} />
+            </div>
+          </div>
+        </div>
+      )}
 
-        <section className="bg-[#111827] border border-slate-800 rounded-xl p-4">
-          <VideoComposerPanel
-            uid={uid}
-            videos={videos}
-            setVideos={setVideos}
-            activePlatforms={activePlatforms}
-            connections={connections}
-            recurringSlots={recurringSlots}
-            onChangeRecurringSlots={handleChangeRecurringSlots}
-            onRefreshTikTokCreatorInfo={handleRefreshTikTokCreatorInfo}
-            onStartPublish={setPendingSubmission}
-          />
-        </section>
-      </div>
+      {launched && (
+        <LaunchOverlay
+          text={launched.text}
+          platforms={launched.platforms}
+          minutes={skyMinutes}
+          onDone={() => {
+            setLaunched(null);
+            onNavigateQueue();
+          }}
+        />
+      )}
 
       {/* Platform API Settings Drawer */}
       <PlatformSettingsDrawer
         platform={settingsPlatform}
         connection={settingsPlatform ? connections[settingsPlatform] : undefined}
         onClose={() => setSettingsPlatform(null)}
+        onConnect={handleConnect}
+        onDisconnect={handleDisconnect}
         onSaved={(plat) => {
           onNotify({
             type: 'success',
-            text: `บันทึกคีย์ API ของ ${PLATFORM_LABELS[plat]} แล้ว ตอนนี้สามารถกดปุ่มเชื่อมต่อได้เลย`,
+            text: `บันทึกคีย์ ${PLATFORM_LABELS[plat]} แล้ว กดเชื่อมบัญชีต่อได้เลย`,
           });
         }}
       />
@@ -727,10 +616,10 @@ export function NodeWorkspace({
         onClose={() => setPendingSubmission(null)}
         onSuccess={(msg) => {
           setPendingSubmission(null);
-          onNotify({ type: 'success', text: msg });
-          onNavigateQueue();
+          composer.resetAfterPublish();
+          setLaunched({ text: msg, platforms: activePlatforms });
         }}
       />
-    </div>
+    </Sky>
   );
 }

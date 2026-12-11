@@ -1,16 +1,13 @@
 import { useMemo, useState } from 'react';
 import { doc, serverTimestamp, writeBatch } from 'firebase/firestore';
-import { AlertTriangle, CheckCircle2, Clock, Send, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { auth, db, handleFirestoreError } from '../lib/firebase';
-import {
-  PLATFORM_LABELS,
-  type PlatformConnectionDoc,
-  type PlatformId,
-} from '../types/autoport';
+import type { PlatformConnectionDoc, PlatformId } from '../types/autoport';
 import { computeScheduledTimes, utcIsoToBangkokParts } from '../utils/scheduling';
 import { validateVideoForPlatform } from '../utils/validation';
-import type { ComposerSubmission } from './VideoComposerPanel';
+import type { ComposerSubmission } from '../hooks/useComposer';
 import { PlatformLogo } from './PlatformLogos';
+import { Flaps, PlaneIcon } from './Sky';
 
 interface PlannedJob {
   videoId: string;
@@ -180,127 +177,128 @@ export function PublishConfirmModal({
           : `ตั้งเวลาโพสต์ล่วงหน้า ${plannedJobs.length} รายการเรียบร้อยแล้ว`,
       );
     } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : 'ไม่สามารถสร้างคิวงานได้');
+      setSubmitError('ส่งเข้าคิวไม่สำเร็จ เช็กอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง');
     } finally {
       setSubmitting(false);
     }
   };
 
+  const isNow = submission.scheduleMode === 'now';
+  const submitLabel = submitting
+    ? 'กำลังส่งเข้าคิว...'
+    : hasValidationErrors
+      ? 'ยังมีจุดที่ต้องแก้'
+      : `${isNow ? 'ยืนยัน โพสต์เลย' : 'ยืนยันตั้งเวลา'} ${plannedJobs.length} โพสต์`;
+
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
+      className="backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="ยืนยันสรุปการโพสต์"
+      aria-label="ตรวจก่อนโพสต์"
     >
-      <div className="max-w-2xl w-full bg-[#111827] border border-slate-800 rounded-2xl overflow-hidden flex flex-col max-h-[88vh]">
-        <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between gap-4">
-          <div>
-            <h2 className="font-display text-lg font-bold text-slate-50">ยืนยันรายการโพสต์</h2>
-            <p className="text-xs text-slate-400">
-              ตรวจสอบวิดีโอ แพลตฟอร์มปลายทาง และเวลาโพสต์ (เขตเวลา Asia/Bangkok) ก่อนยืนยัน
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="ปิดหน้าต่างยืนยัน"
-            className="p-2 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800"
-          >
+      <div className="rise w-full max-w-xl bg-mist rounded-t-[28px] sm:rounded-[28px] overflow-hidden flex flex-col max-h-[92dvh]">
+        <div className="p-5 pb-3 flex items-center justify-between gap-4">
+          <h2 className="text-2xl">ตรวจก่อนโพสต์</h2>
+          <button type="button" onClick={onClose} aria-label="ปิด" className="icon-btn bg-white">
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="p-6 overflow-y-auto space-y-4">
+        <div className="px-5 pb-5 overflow-y-auto space-y-4">
           {scheduleError && (
-            <div
-              role="alert"
-              className="p-3 rounded-lg bg-rose-950/60 border border-rose-800 text-rose-200 text-xs"
-            >
+            <p role="alert" className="note note-bad">
               {scheduleError}
-            </div>
+            </p>
           )}
 
-          {plannedJobs.map((job, index) => (
-            <div
-              key={`${job.videoId}_${job.platform}_${index}`}
-              className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <PlatformLogo platform={job.platform} className="w-6 h-6 shrink-0" />
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-slate-100 truncate">
-                      {job.videoFileName} → {PLATFORM_LABELS[job.platform]}
-                    </p>
-                    <p className="text-xs text-slate-400 flex items-center gap-1.5 font-mono tabular-nums">
-                      <Clock className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                      <span>
-                        {submission.scheduleMode === 'now' ? 'โพสต์ทันที · ' : ''}
-                        {job.bangkokDisplay}
-                      </span>
-                    </p>
+          {submission.videos.map((vid, vi) => {
+            const mine = plannedJobs.filter((j) => j.videoId === vid.id);
+            if (mine.length === 0) return null;
+            const [date, time] = mine[0].bangkokDisplay.split(' · ');
+            const errors = [...new Set(mine.flatMap((j) => j.errors))];
+            const warnings = [...new Set(mine.flatMap((j) => j.warnings))];
+            return (
+              <article
+                key={vid.id}
+                className="pop bg-white rounded-3xl shadow-[0_10px_24px_-16px_rgb(20_24_58_/_0.6)]"
+                style={{ animationDelay: `${Math.min(vi, 6) * 70}ms` }}
+              >
+                <div className="flex gap-4 p-4">
+                  <video
+                    src={vid.previewUrl}
+                    muted
+                    playsInline
+                    preload="metadata"
+                    className="w-20 h-28 rounded-2xl object-cover bg-ink shrink-0"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold truncate">{vid.fileName}</p>
+                    <p className="text-sm text-muted line-clamp-2">{mine[0].caption || 'ไม่มีแคปชั่น'}</p>
+                    <div className="mt-2">
+                      {isNow ? (
+                        <p className="font-display text-2xl">ตอนนี้เลย</p>
+                      ) : (
+                        <>
+                          <p className="text-sm text-muted mb-1">{date}</p>
+                          <Flaps text={time.replace(' น.', '')} />
+                        </>
+                      )}
+                    </div>
                   </div>
                 </div>
-                {job.errors.length === 0 ? (
-                  <span className="inline-flex items-center gap-1 text-xs text-emerald-400 shrink-0">
-                    <CheckCircle2 className="w-4 h-4" />
-                    <span>พร้อมโพสต์</span>
+                <div className="perf" />
+                <div className="p-4 flex items-center gap-2">
+                  {mine.map((j) => (
+                    <PlatformLogo
+                      key={j.platform}
+                      platform={j.platform}
+                      className={`w-9 h-9 ${j.errors.length ? 'opacity-35' : ''}`}
+                    />
+                  ))}
+                  <span
+                    className={`ml-auto font-semibold ${errors.length ? 'text-coral' : 'text-mint'}`}
+                  >
+                    {errors.length ? `ต้องแก้ ${errors.length} จุด` : 'พร้อมโพสต์'}
                   </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 text-xs text-rose-400 shrink-0">
-                    <AlertTriangle className="w-4 h-4" />
-                    <span>ไม่ผ่านเงื่อนไข</span>
-                  </span>
+                </div>
+                {(errors.length > 0 || warnings.length > 0) && (
+                  <div className="px-4 pb-4 space-y-2">
+                    {errors.map((e) => (
+                      <p key={e} className="note note-bad break-words">
+                        {e}
+                      </p>
+                    ))}
+                    {warnings.map((w) => (
+                      <p key={w} className="note note-warn break-words">
+                        {w}
+                      </p>
+                    ))}
+                  </div>
                 )}
-              </div>
-
-              {job.errors.length > 0 && (
-                <ul className="space-y-1 text-xs text-rose-300 bg-rose-950/40 border border-rose-900/60 rounded-lg p-2.5 list-disc list-inside">
-                  {job.errors.map((err, i) => (
-                    <li key={i}>{err}</li>
-                  ))}
-                </ul>
-              )}
-
-              {job.warnings.length > 0 && (
-                <ul className="space-y-1 text-xs text-amber-300 bg-amber-950/30 border border-amber-900/50 rounded-lg p-2.5 list-disc list-inside">
-                  {job.warnings.map((w, i) => (
-                    <li key={i}>{w}</li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          ))}
+              </article>
+            );
+          })}
 
           {submitError && (
-            <div
-              role="alert"
-              className="p-3 rounded-lg bg-rose-950/60 border border-rose-800 text-rose-200 text-xs"
-            >
+            <p role="alert" className="note note-bad break-words">
               {submitError}
-            </div>
+            </p>
           )}
         </div>
 
-        <div className="px-6 py-4 border-t border-slate-800 flex items-center justify-end gap-3 bg-slate-950/60">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 transition-colors"
-          >
-            ย้อนกลับแก้ไข
+        <div className="p-4 pb-5 bg-white flex gap-3">
+          <button type="button" onClick={onClose} disabled={submitting} className="btn btn-soft !min-h-14">
+            แก้ไข
           </button>
           <button
             type="button"
             disabled={submitting || hasValidationErrors || plannedJobs.length === 0}
             onClick={handleConfirm}
-            className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-semibold text-xs transition-colors"
+            className="btn btn-go flex-1 !min-h-14 sm:!text-lg"
           >
-            <Send className="w-4 h-4" />
-            <span>
-              {submitting ? 'กำลังสร้างคิวงาน...' : `ยืนยันเริ่มโพสต์ (${plannedJobs.length} งาน)`}
-            </span>
+            <PlaneIcon className="w-6 h-6 -rotate-45" />
+            {submitLabel}
           </button>
         </div>
       </div>

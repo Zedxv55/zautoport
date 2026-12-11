@@ -1,974 +1,860 @@
-import { useRef, useState, type ChangeEvent, type DragEvent } from 'react';
-import {
-  doc,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  deleteDoc,
-} from 'firebase/firestore';
-import { deleteObject, getDownloadURL, ref, uploadBytesResumable } from 'firebase/storage';
+import { useRef, useState, type DragEvent } from 'react';
 import {
   ArrowDown,
   ArrowUp,
   CalendarClock,
+  Check,
   Film,
+  ListVideo,
+  MessageSquareText,
   Plus,
   RefreshCw,
-  Send,
+  Repeat,
+  SlidersHorizontal,
   Trash2,
   UploadCloud,
+  X,
+  Zap,
 } from 'lucide-react';
-import { db, handleFirestoreError, storage } from '../lib/firebase';
+import type { Composer, StepId } from '../hooks/useComposer';
 import {
   PLATFORM_LABELS,
   PLATFORM_ORDER,
   type IntervalUnit,
   type PerVideoPlatformContent,
-  type PlatformConnectionDoc,
   type PlatformId,
-  type PlatformOptions,
   type ScheduleMode,
   type TikTokPrivacy,
   type VideoAssetDoc,
   type WorkspaceDoc,
   type YouTubePrivacy,
 } from '../types/autoport';
-import { formatDuration, formatFileSize } from '../utils/validation';
+import { utcIsoToBangkokParts } from '../utils/scheduling';
+import { PLATFORM_SPECS, formatDuration, formatFileSize } from '../utils/validation';
+import { PlatformLogo } from './PlatformLogos';
+import { Flaps, SkyDial, minutesOf, timeOf } from './Sky';
 
-const DAYS_TH = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
+type DayKey = keyof WorkspaceDoc['recurringSlots'];
+export const DAYS_TH = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
 
-export interface ComposerSubmission {
-  videos: VideoAssetDoc[];
-  useSameCaption: boolean;
-  globalContent: PerVideoPlatformContent;
-  perVideoPlatformContent: Record<string, Record<PlatformId, PerVideoPlatformContent>>;
-  platformOptions: PlatformOptions;
-  scheduleMode: ScheduleMode;
-  scheduledDate: string;
-  scheduledTime: string;
-  staggerInterval: number;
-  staggerUnit: IntervalUnit;
-  recurringSlots: WorkspaceDoc['recurringSlots'];
-}
-
-function readVideoFileMetadata(file: File): Promise<{
-  durationSec: number;
-  width: number;
-  height: number;
-}> {
-  return new Promise((resolve) => {
-    const url = URL.createObjectURL(file);
-    const vid = document.createElement('video');
-    vid.preload = 'metadata';
-    vid.onloadedmetadata = () => {
-      const durationSec = Number.isFinite(vid.duration) ? vid.duration : 0;
-      const width = vid.videoWidth || 0;
-      const height = vid.videoHeight || 0;
-      URL.revokeObjectURL(url);
-      resolve({ durationSec, width, height });
-    };
-    vid.onerror = () => {
-      URL.revokeObjectURL(url);
-      resolve({ durationSec: 0, width: 0, height: 0 });
-    };
-    vid.src = url;
-  });
-}
-
-export function VideoComposerPanel({
-  uid,
-  videos,
-  setVideos,
-  activePlatforms,
-  connections,
-  recurringSlots,
-  onChangeRecurringSlots,
-  onRefreshTikTokCreatorInfo,
-  onStartPublish,
+function Segments<T extends string>({
+  value,
+  items,
+  onChange,
+  label,
 }: {
-  uid: string;
-  videos: VideoAssetDoc[];
-  setVideos: React.Dispatch<React.SetStateAction<VideoAssetDoc[]>>;
-  activePlatforms: PlatformId[];
-  connections: Partial<Record<PlatformId, PlatformConnectionDoc>>;
-  recurringSlots: WorkspaceDoc['recurringSlots'];
-  onChangeRecurringSlots: (next: WorkspaceDoc['recurringSlots']) => void;
-  onRefreshTikTokCreatorInfo: () => void;
-  onStartPublish: (payload: ComposerSubmission) => void;
+  value: T;
+  items: readonly (readonly [T, string])[];
+  onChange: (v: T) => void;
+  label: string;
 }) {
-  const [composerMode, setComposerMode] = useState<'single' | 'batch'>('single');
-  const [isDragging, setIsDragging] = useState(false);
-  const [uploadError, setUploadError] = useState('');
-  const [useSameCaption, setUseSameCaption] = useState(true);
-
-  const [globalContent, setGlobalContent] = useState<PerVideoPlatformContent>({
-    caption: '',
-    hashtags: '',
-    youtubeTitle: '',
-  });
-  const [perVideoPlatformContent, setPerVideoPlatformContent] = useState<
-    Record<string, Record<PlatformId, PerVideoPlatformContent>>
-  >({});
-
-  const [activeCustomVideoId, setActiveCustomVideoId] = useState<string>('');
-  const [activeCustomPlatform, setActiveCustomPlatform] = useState<PlatformId>('facebook');
-
-  const [youtubePrivacy, setYoutubePrivacy] = useState<YouTubePrivacy>('public');
-  const [youtubeMadeForKids, setYoutubeMadeForKids] = useState(false);
-
-  // TikTok MUST NOT have a default privacy_level
-  const [tiktokPrivacyLevel, setTiktokPrivacyLevel] = useState<TikTokPrivacy>('');
-  const [tiktokAllowComment, setTiktokAllowComment] = useState(true);
-  const [tiktokAllowDuet, setTiktokAllowDuet] = useState(true);
-  const [tiktokAllowStitch, setTiktokAllowStitch] = useState(true);
-  const [tiktokCommercialContent, setTiktokCommercialContent] = useState(false);
-  const [tiktokBrandOrganic, setTiktokBrandOrganic] = useState(false);
-  const [tiktokBrandedContent, setTiktokBrandedContent] = useState(false);
-  const [tiktokTermsAccepted, setTiktokTermsAccepted] = useState(false);
-
-  const [scheduleMode, setScheduleMode] = useState<ScheduleMode>('now');
-  const [scheduledDate, setScheduledDate] = useState(() => {
-    const nowBkk = new Date(Date.now() + 7 * 60 * 60 * 1000);
-    return nowBkk.toISOString().slice(0, 10);
-  });
-  const [scheduledTime, setScheduledTime] = useState('18:00');
-  const [staggerInterval, setStaggerInterval] = useState(60);
-  const [staggerUnit, setStaggerUnit] = useState<IntervalUnit>('minutes');
-  const [selectedRecurringDay, setSelectedRecurringDay] = useState<'0' | '1' | '2' | '3' | '4' | '5' | '6'>('1');
-  const [newSlotTime, setNewSlotTime] = useState('18:00');
-
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-
-  const displayedVideos = composerMode === 'single' ? videos.slice(0, 1) : videos;
-
-  const uploadFiles = async (fileList: FileList | null) => {
-    if (!fileList || fileList.length === 0) return;
-    setUploadError('');
-
-    const files = Array.from(fileList);
-    const targetFiles = composerMode === 'single' ? [files[0]] : files;
-
-    for (let i = 0; i < targetFiles.length; i += 1) {
-      const file = targetFiles[i];
-      if (!file.type.startsWith('video/')) {
-        setUploadError(`ไฟล์ ${file.name} ไม่ใช่วิดีโอที่รองรับ`);
-        continue;
-      }
-
-      const videoId = `vid_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-      const storagePath = `users/${uid}/videos/${videoId}/${safeName}`;
-      const localPreviewUrl = URL.createObjectURL(file);
-      const meta = await readVideoFileMetadata(file);
-
-      const newEntry: VideoAssetDoc = {
-        id: videoId,
-        ownerId: uid,
-        fileName: file.name,
-        storagePath,
-        mimeType: (file.type as VideoAssetDoc['mimeType']) || 'video/mp4',
-        sizeBytes: file.size,
-        durationSec: meta.durationSec,
-        width: meta.width,
-        height: meta.height,
-        sortOrder: videos.length + i,
-        status: 'ready',
-        previewUrl: localPreviewUrl,
-        uploadProgress: 0,
-      };
-
-      setVideos((prev) =>
-        composerMode === 'single' ? [newEntry] : [...prev, newEntry],
-      );
-
-      if (!activeCustomVideoId) {
-        setActiveCustomVideoId(videoId);
-      }
-
-      const storageRef = ref(storage, storagePath);
-      const task = uploadBytesResumable(storageRef, file, {
-        contentType: file.type || 'video/mp4',
-      });
-
-      task.on(
-        'state_changed',
-        (snapshot) => {
-          const pct = Math.round((snapshot.bytesTransferred / snapshot.totalBytes) * 100);
-          setVideos((prev) =>
-            prev.map((v) => (v.id === videoId ? { ...v, uploadProgress: pct } : v)),
-          );
-        },
-        (err) => {
-          setUploadError(`อัปโหลด ${file.name} ไม่สำเร็จ: ${err.message}`);
-          setVideos((prev) => prev.filter((v) => v.id !== videoId));
-        },
-        async () => {
-          try {
-            const dlUrl = await getDownloadURL(task.snapshot.ref);
-            await setDoc(doc(db, 'videos', videoId), {
-              ownerId: uid,
-              fileName: file.name.slice(0, 255),
-              storagePath,
-              mimeType: newEntry.mimeType,
-              sizeBytes: file.size,
-              durationSec: meta.durationSec,
-              width: meta.width,
-              height: meta.height,
-              sortOrder: newEntry.sortOrder,
-              status: 'ready',
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-            setVideos((prev) =>
-              prev.map((v) =>
-                v.id === videoId ? { ...v, uploadProgress: 100, previewUrl: dlUrl } : v,
-              ),
-            );
-          } catch (fsErr) {
-            handleFirestoreError(fsErr, 'create', `videos/${videoId}`);
-          }
-        },
-      );
-    }
-  };
-
-  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    setIsDragging(false);
-    void uploadFiles(e.dataTransfer.files);
-  };
-
-  const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
-    void uploadFiles(e.target.files);
-    e.target.value = '';
-  };
-
-  const handleMoveVideo = async (idx: number, delta: -1 | 1) => {
-    const targetIdx = idx + delta;
-    if (targetIdx < 0 || targetIdx >= videos.length) return;
-    const next = [...videos];
-    const [moved] = next.splice(idx, 1);
-    next.splice(targetIdx, 0, moved);
-    const reindexed = next.map((v, index) => ({ ...v, sortOrder: index }));
-    setVideos(reindexed);
-    try {
-      await Promise.all(
-        reindexed.map((v) =>
-          updateDoc(doc(db, 'videos', v.id), {
-            sortOrder: v.sortOrder,
-            updatedAt: serverTimestamp(),
-          }),
-        ),
-      );
-    } catch (err) {
-      handleFirestoreError(err, 'update', 'videos');
-    }
-  };
-
-  const handleDeleteVideo = async (video: VideoAssetDoc) => {
-    setVideos((prev) => prev.filter((v) => v.id !== video.id));
-    try {
-      await deleteDoc(doc(db, 'videos', video.id));
-      await deleteObject(ref(storage, video.storagePath)).catch(() => {});
-    } catch (err) {
-      handleFirestoreError(err, 'delete', `videos/${video.id}`);
-    }
-  };
-
-  const currentCustomVideoId =
-    displayedVideos.find((v) => v.id === activeCustomVideoId)?.id ||
-    displayedVideos[0]?.id ||
-    '';
-
-  const getCustomContent = (vidId: string, plat: PlatformId): PerVideoPlatformContent => {
-    return (
-      perVideoPlatformContent[vidId]?.[plat] || {
-        caption: globalContent.caption,
-        hashtags: globalContent.hashtags,
-        youtubeTitle: globalContent.youtubeTitle,
-      }
-    );
-  };
-
-  const updateCustomContent = (
-    vidId: string,
-    plat: PlatformId,
-    patch: Partial<PerVideoPlatformContent>,
-  ) => {
-    setPerVideoPlatformContent((prev) => {
-      const existingVid = prev[vidId] || ({} as Record<PlatformId, PerVideoPlatformContent>);
-      const base = existingVid[plat] || {
-        caption: globalContent.caption,
-        hashtags: globalContent.hashtags,
-        youtubeTitle: globalContent.youtubeTitle,
-      };
-      return {
-        ...prev,
-        [vidId]: {
-          ...existingVid,
-          [plat]: { ...base, ...patch },
-        },
-      };
-    });
-  };
-
-  const addRecurringSlot = () => {
-    if (!/^\d{2}:\d{2}$/.test(newSlotTime)) return;
-    const current = recurringSlots[selectedRecurringDay] || [];
-    if (current.includes(newSlotTime)) return;
-    const next = {
-      ...recurringSlots,
-      [selectedRecurringDay]: [...current, newSlotTime].sort(),
-    };
-    onChangeRecurringSlots(next);
-  };
-
-  const removeRecurringSlot = (dayKey: keyof WorkspaceDoc['recurringSlots'], timeStr: string) => {
-    const next = {
-      ...recurringSlots,
-      [dayKey]: (recurringSlots[dayKey] || []).filter((t: string) => t !== timeStr),
-    };
-    onChangeRecurringSlots(next);
-  };
-
-  const tiktokConn = connections.tiktok;
-  const tiktokCreator = tiktokConn?.creatorInfo;
-  const youtubeActive = activePlatforms.includes('youtube');
-  const tiktokActive = activePlatforms.includes('tiktok');
-
-  const isUploadingAny = displayedVideos.some(
-    (v) => typeof v.uploadProgress === 'number' && v.uploadProgress < 100,
+  return (
+    <div role="group" aria-label={label} className="flex p-1 rounded-2xl bg-mist">
+      {items.map(([key, text]) => (
+        <button
+          key={key}
+          type="button"
+          aria-pressed={value === key}
+          onClick={() => onChange(key)}
+          className={`flex-1 min-h-10 px-3 rounded-xl text-[15px] font-semibold transition-colors ${
+            value === key ? 'bg-ink text-white' : 'text-muted hover:text-ink'
+          }`}
+        >
+          {text}
+        </button>
+      ))}
+    </div>
   );
+}
 
-  const currentCharCount = useSameCaption
-    ? [globalContent.caption.trim(), globalContent.hashtags.trim()].filter(Boolean).join('\n\n').length
-    : [
-        getCustomContent(currentCustomVideoId, activeCustomPlatform).caption.trim(),
-        getCustomContent(currentCustomVideoId, activeCustomPlatform).hashtags.trim(),
-      ]
-        .filter(Boolean)
-        .join('\n\n').length;
+function Thumb({ video, className }: { video: VideoAssetDoc; className: string }) {
+  return video.previewUrl ? (
+    <video
+      src={video.previewUrl}
+      muted
+      playsInline
+      preload="metadata"
+      className={`object-cover bg-ink ${className}`}
+    />
+  ) : (
+    <span className={`grid place-items-center bg-mist text-muted ${className}`}>
+      <Film className="w-5 h-5" />
+    </span>
+  );
+}
 
-  const handleSubmit = () => {
-    const fbConn = connections.facebook;
-    const selectedFbPage = fbConn?.pages?.find((p) => p.id === fbConn.selectedPageId);
+/* ---------- 1. คลิป ---------- */
+function ClipStep({ c }: { c: Composer }) {
+  const [over, setOver] = useState(false);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const library = c.videos.filter((v) => !c.selectedIds.includes(v.id));
 
-    onStartPublish({
-      videos: displayedVideos,
-      useSameCaption,
-      globalContent,
-      perVideoPlatformContent,
-      platformOptions: {
-        youtubePrivacy,
-        youtubeMadeForKids,
-        facebookPageId: fbConn?.selectedPageId || '',
-        facebookPageName: selectedFbPage?.name || '',
-        tiktokPrivacyLevel,
-        tiktokAllowComment: tiktokCreator?.commentDisabled ? false : tiktokAllowComment,
-        tiktokAllowDuet: tiktokCreator?.duetDisabled ? false : tiktokAllowDuet,
-        tiktokAllowStitch: tiktokCreator?.stitchDisabled ? false : tiktokAllowStitch,
-        tiktokCommercialContent,
-        tiktokBrandOrganic,
-        tiktokBrandedContent,
-        tiktokTermsAccepted,
-      },
-      scheduleMode,
-      scheduledDate,
-      scheduledTime,
-      staggerInterval,
-      staggerUnit,
-      recurringSlots,
-    });
+  const drop = (e: DragEvent) => {
+    e.preventDefault();
+    setOver(false);
+    void c.uploadFiles(e.dataTransfer.files);
   };
 
   return (
-    <div className="nodrag nopan space-y-4">
-      {/* Mode Switch: Single vs Batch */}
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2 text-slate-100">
-          <Film className="w-4 h-4 text-sky-400" />
-          <span className="text-sm font-semibold">วิดีโอและกำหนดการโพสต์</span>
-        </div>
+    <div className="space-y-4">
+      <Segments
+        label="จำนวนคลิป"
+        value={c.mode}
+        onChange={c.setMode}
+        items={[
+          ['single', 'คลิปเดียว'],
+          ['batch', 'หลายคลิป'],
+        ]}
+      />
 
-        <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-950 border border-slate-800">
-          <button
-            type="button"
-            onClick={() => setComposerMode('single')}
-            className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
-              composerMode === 'single'
-                ? 'bg-slate-800 text-slate-50'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            วิดีโอเดี่ยว
-          </button>
-          <button
-            type="button"
-            onClick={() => setComposerMode('batch')}
-            className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
-              composerMode === 'batch'
-                ? 'bg-slate-800 text-slate-50'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            วิดีโอหมู่
-          </button>
-        </div>
-      </div>
-
-      {/* Dropzone */}
-      <div
+      <input
+        ref={inputRef}
+        type="file"
+        accept="video/mp4,video/quicktime,video/webm,video/x-msvideo"
+        multiple={c.mode === 'batch'}
+        className="hidden"
+        onChange={(e) => {
+          void c.uploadFiles(e.target.files);
+          e.target.value = '';
+        }}
+      />
+      <button
+        type="button"
+        onClick={() => inputRef.current?.click()}
         onDragOver={(e) => {
           e.preventDefault();
-          setIsDragging(true);
+          setOver(true);
         }}
-        onDragLeave={() => setIsDragging(false)}
-        onDrop={handleDrop}
-        className={`rounded-xl border border-dashed p-4 text-center transition-colors ${
-          isDragging
-            ? 'border-sky-400 bg-sky-950/20'
-            : 'border-slate-700 bg-slate-950/60 hover:border-slate-600'
+        onDragLeave={() => setOver(false)}
+        onDrop={drop}
+        className={`w-full rounded-3xl border-2 border-dashed px-4 py-6 text-center transition-all ${
+          over ? 'border-ink bg-sun scale-[1.02]' : 'border-[#9aa5c8] bg-mist hover:border-ink'
         }`}
       >
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="video/mp4,video/quicktime,video/webm,video/x-msvideo"
-          multiple={composerMode === 'batch'}
-          onChange={handleFileChange}
-          className="hidden"
-        />
-        <div className="flex flex-col items-center gap-2">
-          <UploadCloud className="w-6 h-6 text-sky-400" />
-          <p className="text-xs text-slate-300">
-            ลากไฟล์วิดีโอมาวางที่นี่ หรือ{' '}
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="text-sky-400 hover:text-sky-300 font-semibold underline underline-offset-2"
-            >
-              เลือกไฟล์จากเครื่อง
-            </button>
-          </p>
-          <p className="text-[11px] text-slate-500">
-            อัปโหลดตรงไป Firebase Storage แบบ Resumable (รองรับ MP4, MOV, WebM)
-          </p>
-        </div>
-      </div>
+        <UploadCloud className={`w-8 h-8 mx-auto mb-2 ${over ? 'nudge' : ''}`} />
+        <span className="block font-semibold">
+          {over ? 'ปล่อยได้เลย!' : 'ลากคลิปมาวาง หรือแตะเพื่อเลือก'}
+        </span>
+        <span className="block text-sm text-muted mt-0.5">MP4, MOV, WebM หรือ AVI ไม่เกิน 4 GB</span>
+      </button>
 
-      {uploadError && (
-        <div
-          role="alert"
-          className="p-2.5 rounded-lg bg-rose-950/60 border border-rose-800/80 text-rose-200 text-xs"
-        >
-          {uploadError}
-        </div>
+      {c.uploadError && (
+        <p role="alert" className="note note-bad">
+          {c.uploadError}
+        </p>
       )}
 
-      {/* Uploaded Video List */}
-      {displayedVideos.length > 0 && (
-        <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-          {displayedVideos.map((vid, idx) => (
-            <div
-              key={vid.id}
-              className="flex items-center gap-3 p-2.5 rounded-lg bg-slate-950/90 border border-slate-800"
-            >
-              <video
-                src={vid.previewUrl}
-                muted
-                playsInline
-                className="w-16 h-12 rounded-md object-cover bg-slate-900 shrink-0"
-              />
-              <div className="min-w-0 flex-1 space-y-1">
-                <p className="text-xs font-medium text-slate-100 truncate">{vid.fileName}</p>
-                <div className="flex items-center gap-2 text-[11px] text-slate-400 font-mono tabular-nums">
-                  <span>{formatDuration(vid.durationSec)}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{formatFileSize(vid.sizeBytes)}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="text-sky-400">{vid.uploadProgress ?? 100}%</span>
+      {c.selected.length > 0 && (
+        <div className="space-y-2">
+          <h3 className="text-[15px]">
+            {c.mode === 'batch' ? `จะโพสต์ ${c.selected.length} คลิป ตามลำดับนี้` : 'คลิปที่จะโพสต์'}
+          </h3>
+          {c.selected.map((v, i) => {
+            const pct = v.uploadProgress ?? 100;
+            return (
+              <div key={v.id} className="pop flex items-center gap-3 p-2 rounded-2xl bg-mist">
+                <div className="relative shrink-0">
+                  <Thumb video={v} className="w-12 h-16 rounded-xl" />
+                  {c.mode === 'batch' && (
+                    <span className="absolute -top-1.5 -left-1.5 w-6 h-6 rounded-full bg-sun grid place-items-center text-[13px] font-bold">
+                      {i + 1}
+                    </span>
+                  )}
                 </div>
-                {typeof vid.uploadProgress === 'number' && vid.uploadProgress < 100 && (
-                  <div className="h-1 w-full bg-slate-800 rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-sky-400 transition-all"
-                      style={{ width: `${vid.uploadProgress}%` }}
-                    />
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold text-[15px] truncate">{v.fileName}</p>
+                  <p className="text-sm text-muted">
+                    {pct < 100
+                      ? `กำลังอัปโหลด ${pct}%`
+                      : `${formatDuration(v.durationSec)} · ${formatFileSize(v.sizeBytes)}`}
+                  </p>
+                  {pct < 100 && (
+                    <div className="h-2 mt-1 rounded-full bg-white overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-sun transition-[width]"
+                        style={{ width: `${Math.max(4, pct)}%` }}
+                      />
+                    </div>
+                  )}
+                </div>
+                {c.mode === 'batch' && (
+                  <div className="flex flex-col">
+                    <button
+                      type="button"
+                      className="icon-btn !w-8 !h-8"
+                      disabled={i === 0}
+                      aria-label={`เลื่อน ${v.fileName} ขึ้น`}
+                      onClick={() => c.moveSelected(v.id, -1)}
+                    >
+                      <ArrowUp className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn !w-8 !h-8"
+                      disabled={i === c.selected.length - 1}
+                      aria-label={`เลื่อน ${v.fileName} ลง`}
+                      onClick={() => c.moveSelected(v.id, 1)}
+                    >
+                      <ArrowDown className="w-4 h-4" />
+                    </button>
                   </div>
-                )}
-              </div>
-
-              <div className="flex items-center gap-1 shrink-0">
-                {composerMode === 'batch' && (
-                  <>
-                    <button
-                      type="button"
-                      disabled={idx === 0}
-                      onClick={() => handleMoveVideo(idx, -1)}
-                      aria-label={`เลื่อน ${vid.fileName} ขึ้น`}
-                      className="p-1.5 rounded-md text-slate-400 hover:text-slate-100 hover:bg-slate-800 disabled:opacity-30"
-                    >
-                      <ArrowUp className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={idx === displayedVideos.length - 1}
-                      onClick={() => handleMoveVideo(idx, 1)}
-                      aria-label={`เลื่อน ${vid.fileName} ลง`}
-                      className="p-1.5 rounded-md text-slate-400 hover:text-slate-100 hover:bg-slate-800 disabled:opacity-30"
-                    >
-                      <ArrowDown className="w-3.5 h-3.5" />
-                    </button>
-                  </>
                 )}
                 <button
                   type="button"
-                  onClick={() => handleDeleteVideo(vid)}
-                  aria-label={`ลบ ${vid.fileName}`}
-                  className="p-1.5 rounded-md text-slate-400 hover:text-rose-400 hover:bg-rose-950/50"
+                  className="icon-btn"
+                  aria-label={`เอา ${v.fileName} ออกจากรอบนี้`}
+                  title="เอาออกจากรอบนี้ (ไม่ลบไฟล์)"
+                  onClick={() => (pct < 100 ? void c.removeVideo(v) : c.toggleSelect(v.id))}
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
+                  <X className="w-4 h-4" />
                 </button>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
-      {/* Caption & Hashtags Section */}
-      <div className="border-t border-slate-800 pt-3 space-y-3">
-        <div className="flex items-center justify-between gap-3">
-          <label htmlFor="same-caption-toggle" className="text-xs font-medium text-slate-200">
-            ใช้แคปชั่นเดียวกันทั้งหมด
-          </label>
-          <button
-            id="same-caption-toggle"
-            type="button"
-            role="switch"
-            aria-checked={useSameCaption}
-            onClick={() => setUseSameCaption((prev) => !prev)}
-            className={`w-10 h-5 rounded-full transition-colors p-0.5 ${
-              useSameCaption ? 'bg-sky-500' : 'bg-slate-700'
-            }`}
-          >
-            <span
-              className={`block w-4 h-4 rounded-full bg-white transition-transform ${
-                useSameCaption ? 'translate-x-5' : 'translate-x-0'
-              }`}
-            />
-          </button>
+      {library.length > 0 && (
+        <div className="space-y-2">
+          <h3 className="text-[15px]">คลังคลิปของคุณ</h3>
+          <div className="grid grid-cols-4 gap-2">
+            {library.map((v) => (
+              <div key={v.id} className="relative group">
+                <button
+                  type="button"
+                  onClick={() => c.toggleSelect(v.id)}
+                  aria-label={`เลือก ${v.fileName}`}
+                  title={v.fileName}
+                  className="block w-full rounded-2xl overflow-hidden transition-transform hover:-translate-y-1"
+                >
+                  <Thumb video={v} className="w-full aspect-[3/4]" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void c.removeVideo(v)}
+                  aria-label={`ลบ ${v.fileName} ถาวร`}
+                  className="absolute top-1 right-1 w-8 h-8 rounded-full bg-white text-coral grid place-items-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 transition-opacity"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            ))}
+          </div>
         </div>
+      )}
+    </div>
+  );
+}
 
-        {!useSameCaption && displayedVideos.length > 0 && (
-          <div className="grid grid-cols-2 gap-2">
+/* ---------- 2. ข้อความ ---------- */
+function CaptionStep({ c }: { c: Composer }) {
+  const [vidId, setVidId] = useState('');
+  const [platPick, setPlat] = useState<PlatformId>('facebook');
+  const choices = c.activePlatforms.length
+    ? PLATFORM_ORDER.filter((p) => c.activePlatforms.includes(p))
+    : PLATFORM_ORDER;
+  const plat = choices.includes(platPick) ? platPick : choices[0];
+  const currentId = c.selected.find((v) => v.id === vidId)?.id || c.selected[0]?.id || '';
+  const separate = !c.useSameCaption && Boolean(currentId);
+  const content = separate ? c.getContent(currentId, plat) : c.globalContent;
+  const patch = (p: Partial<PerVideoPlatformContent>) =>
+    separate ? c.updateContent(currentId, plat, p) : c.setGlobalContent((g) => ({ ...g, ...p }));
+
+  const count = [content.caption.trim(), content.hashtags.trim()].filter(Boolean).join('\n\n').length;
+  const showTitle = separate ? plat === 'youtube' : c.activePlatforms.includes('youtube');
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between gap-3">
+        <span className="font-semibold">ใช้แคปชั่นเดียวกันทุกที่</span>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={c.useSameCaption}
+          aria-label="ใช้แคปชั่นเดียวกันทุกที่"
+          onClick={() => c.setUseSameCaption((p) => !p)}
+          className="switch"
+        />
+      </div>
+
+      {!c.useSameCaption && !currentId && (
+        <p className="note note-warn">เลือกคลิปก่อน แล้วจะแยกแคปชั่นทีละคลิปได้</p>
+      )}
+
+      {separate && (
+        <div className="rise space-y-2">
+          {c.selected.length > 1 && (
             <select
-              aria-label="เลือกวิดีโอสำหรับตั้งค่าแคปชั่นแยก"
-              value={currentCustomVideoId}
-              onChange={(e) => setActiveCustomVideoId(e.target.value)}
-              className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-100"
+              aria-label="เลือกคลิป"
+              value={currentId}
+              onChange={(e) => setVidId(e.target.value)}
+              className="field"
             >
-              {displayedVideos.map((v, i) => (
+              {c.selected.map((v, i) => (
                 <option key={v.id} value={v.id}>
                   {i + 1}. {v.fileName}
                 </option>
               ))}
             </select>
-            <select
-              aria-label="เลือกแพลตฟอร์มสำหรับตั้งค่าแคปชั่นแยก"
-              value={activeCustomPlatform}
-              onChange={(e) => setActiveCustomPlatform(e.target.value as PlatformId)}
-              className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-100"
-            >
-              {PLATFORM_ORDER.map((p) => (
-                <option key={p} value={p}>
-                  {PLATFORM_LABELS[p]}
-                </option>
-              ))}
-            </select>
+          )}
+          <div className="flex gap-2">
+            {choices.map((p) => (
+              <button
+                key={p}
+                type="button"
+                aria-pressed={p === plat}
+                aria-label={`แคปชั่นสำหรับ ${PLATFORM_LABELS[p]}`}
+                onClick={() => setPlat(p)}
+                className={`flex-1 h-12 rounded-2xl grid place-items-center border-2 transition-colors ${
+                  p === plat ? 'border-ink bg-white' : 'border-transparent bg-mist'
+                }`}
+              >
+                <PlatformLogo platform={p} className="w-6 h-6" />
+              </button>
+            ))}
           </div>
-        )}
-
-        {(useSameCaption ? youtubeActive : activeCustomPlatform === 'youtube') && (
-          <div className="space-y-1">
-            <label htmlFor="youtube-title-input" className="block text-[11px] text-slate-400">
-              ชื่อคลิป YouTube (สูงสุด 100 ตัวอักษร)
-            </label>
-            <input
-              id="youtube-title-input"
-              type="text"
-              maxLength={100}
-              value={
-                useSameCaption
-                  ? globalContent.youtubeTitle
-                  : getCustomContent(currentCustomVideoId, activeCustomPlatform).youtubeTitle
-              }
-              onChange={(e) =>
-                useSameCaption
-                  ? setGlobalContent((p: PerVideoPlatformContent) => ({ ...p, youtubeTitle: e.target.value }))
-                  : updateCustomContent(currentCustomVideoId, activeCustomPlatform, {
-                      youtubeTitle: e.target.value,
-                    })
-              }
-              placeholder="กรอกหัวข้อคลิป YouTube"
-              className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-sky-500"
-            />
-          </div>
-        )}
-
-        <div className="space-y-1">
-          <div className="flex items-center justify-between text-[11px] text-slate-400">
-            <label htmlFor="caption-textarea">แคปชั่น / คำอธิบาย</label>
-            <span className="font-mono tabular-nums">{currentCharCount} ตัวอักษร</span>
-          </div>
-          <textarea
-            id="caption-textarea"
-            rows={3}
-            value={
-              useSameCaption
-                ? globalContent.caption
-                : getCustomContent(currentCustomVideoId, activeCustomPlatform).caption
-            }
-            onChange={(e) =>
-              useSameCaption
-                ? setGlobalContent((p: PerVideoPlatformContent) => ({ ...p, caption: e.target.value }))
-                : updateCustomContent(currentCustomVideoId, activeCustomPlatform, {
-                    caption: e.target.value,
-                  })
-            }
-            placeholder="เขียนคำบรรยายวิดีโอของคุณ..."
-            className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-sky-500 resize-none"
-          />
         </div>
+      )}
 
-        <div className="space-y-1">
-          <label htmlFor="hashtags-input" className="block text-[11px] text-slate-400">
-            แฮชแท็ก
+      {showTitle && (
+        <div>
+          <label htmlFor="yt-title" className="field-label">
+            ชื่อคลิปบน YouTube
           </label>
           <input
-            id="hashtags-input"
+            id="yt-title"
             type="text"
-            value={
-              useSameCaption
-                ? globalContent.hashtags
-                : getCustomContent(currentCustomVideoId, activeCustomPlatform).hashtags
-            }
-            onChange={(e) =>
-              useSameCaption
-                ? setGlobalContent((p: PerVideoPlatformContent) => ({ ...p, hashtags: e.target.value }))
-                : updateCustomContent(currentCustomVideoId, activeCustomPlatform, {
-                    hashtags: e.target.value,
-                  })
-            }
-            placeholder="#reels #autoport #วิดีโอสั้น"
-            className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-sky-500"
+            maxLength={100}
+            value={content.youtubeTitle}
+            onChange={(e) => patch({ youtubeTitle: e.target.value })}
+            placeholder="จำเป็นต้องใส่ ไม่เกิน 100 ตัว"
+            className="field"
           />
         </div>
+      )}
+
+      <div>
+        <label htmlFor="caption" className="field-label">
+          แคปชั่น
+        </label>
+        <textarea
+          id="caption"
+          rows={5}
+          value={content.caption}
+          onChange={(e) => patch({ caption: e.target.value })}
+          placeholder="อยากบอกอะไรคนดู"
+          className="field resize-none leading-relaxed"
+        />
       </div>
 
-      {/* Platform-Specific Required Options */}
-      {youtubeActive && (
-        <div className="border-t border-slate-800 pt-3 space-y-2">
-          <p className="text-xs font-medium text-slate-200">ตั้งค่า YouTube</p>
-          <div className="grid grid-cols-2 gap-2 items-center">
-            <select
-              aria-label="ระดับความเป็นส่วนตัว YouTube"
-              value={youtubePrivacy}
-              onChange={(e) => setYoutubePrivacy(e.target.value as YouTubePrivacy)}
-              className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-100"
-            >
-              <option value="public">สาธารณะ (Public)</option>
-              <option value="unlisted">ไม่แสดงรายการ (Unlisted)</option>
-              <option value="private">ส่วนตัว (Private)</option>
-            </select>
-            <label className="flex items-center gap-2 text-xs text-slate-300">
-              <input
-                type="checkbox"
-                checked={youtubeMadeForKids}
-                onChange={(e) => setYoutubeMadeForKids(e.target.checked)}
-                className="rounded border-slate-700 bg-slate-950 text-sky-500"
-              />
-              <span>สร้างมาเพื่อเด็ก</span>
-            </label>
-          </div>
-        </div>
-      )}
+      <div>
+        <label htmlFor="hashtags" className="field-label">
+          แฮชแท็ก
+        </label>
+        <input
+          id="hashtags"
+          type="text"
+          value={content.hashtags}
+          onChange={(e) => patch({ hashtags: e.target.value })}
+          placeholder="#คลิปสั้น #ของอร่อย"
+          className="field"
+        />
+      </div>
 
-      {tiktokActive && (
-        <div className="border-t border-slate-800 pt-3 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-slate-200">
-              ข้อกำหนด TikTok Direct Post
-              {tiktokCreator?.creatorNickname ? ` (${tiktokCreator.creatorNickname})` : ''}
-            </span>
-            <button
-              type="button"
-              onClick={onRefreshTikTokCreatorInfo}
-              className="inline-flex items-center gap-1 text-[11px] text-sky-400 hover:text-sky-300"
-            >
-              <RefreshCw className="w-3 h-3" />
-              <span>อัปเดตสิทธิ์</span>
-            </button>
-          </div>
-
-          <select
-            aria-label="ความเป็นส่วนตัว TikTok"
-            value={tiktokPrivacyLevel}
-            onChange={(e) => setTiktokPrivacyLevel(e.target.value as TikTokPrivacy)}
-            className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-100"
-          >
-            <option value="">-- กรุณาเลือกความเป็นส่วนตัว (ไม่มีค่าเริ่มต้น) --</option>
-            {(
-              tiktokCreator?.privacyLevelOptions || [
-                'PUBLIC_TO_EVERYONE',
-                'MUTUAL_FOLLOW_FRIENDS',
-                'SELF_ONLY',
-              ]
-            ).map((opt: string) => (
-              <option key={opt} value={opt}>
-                {opt === 'PUBLIC_TO_EVERYONE'
-                  ? 'ทุกคน (Public)'
-                  : opt === 'MUTUAL_FOLLOW_FRIENDS'
-                    ? 'เพื่อนที่ติดตามกัน'
-                    : opt === 'FOLLOWER_OF_CREATOR'
-                      ? 'ผู้ติดตาม'
-                      : 'เฉพาะฉัน (Private)'}
-              </option>
-            ))}
-          </select>
-
-          <div className="flex flex-wrap gap-3 text-xs text-slate-300">
-            <label className="flex items-center gap-1.5">
-              <input
-                type="checkbox"
-                disabled={Boolean(tiktokCreator?.commentDisabled)}
-                checked={!tiktokCreator?.commentDisabled && tiktokAllowComment}
-                onChange={(e) => setTiktokAllowComment(e.target.checked)}
-              />
-              <span>อนุญาตแสดงความคิดเห็น</span>
-            </label>
-            <label className="flex items-center gap-1.5">
-              <input
-                type="checkbox"
-                disabled={Boolean(tiktokCreator?.duetDisabled)}
-                checked={!tiktokCreator?.duetDisabled && tiktokAllowDuet}
-                onChange={(e) => setTiktokAllowDuet(e.target.checked)}
-              />
-              <span>Duet</span>
-            </label>
-            <label className="flex items-center gap-1.5">
-              <input
-                type="checkbox"
-                disabled={Boolean(tiktokCreator?.stitchDisabled)}
-                checked={!tiktokCreator?.stitchDisabled && tiktokAllowStitch}
-                onChange={(e) => setTiktokAllowStitch(e.target.checked)}
-              />
-              <span>Stitch</span>
-            </label>
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="flex items-center gap-2 text-xs text-slate-300">
-              <input
-                type="checkbox"
-                checked={tiktokCommercialContent}
-                onChange={(e) => setTiktokCommercialContent(e.target.checked)}
-              />
-              <span>เปิดเผยเนื้อหาเชิงพาณิชย์</span>
-            </label>
-            {tiktokCommercialContent && (
-              <div className="pl-5 flex flex-wrap gap-3 text-[11px] text-slate-300">
-                <label className="flex items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={tiktokBrandOrganic}
-                    onChange={(e) => setTiktokBrandOrganic(e.target.checked)}
-                  />
-                  <span>แบรนด์ของตัวเอง (Your brand)</span>
-                </label>
-                <label className="flex items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={tiktokBrandedContent}
-                    onChange={(e) => setTiktokBrandedContent(e.target.checked)}
-                  />
-                  <span>เนื้อหาที่มีผู้สนับสนุน (Branded content)</span>
-                </label>
+      <div className="space-y-2" aria-label="จำนวนตัวอักษรต่อแพลตฟอร์ม">
+        {(separate ? [plat] : choices).map((p) => {
+          const max = PLATFORM_SPECS[p].maxCaptionChars;
+          const bad = count > max;
+          return (
+            <div key={p} className="flex items-center gap-3">
+              <PlatformLogo platform={p} className="w-5 h-5 shrink-0" />
+              <div className="flex-1 h-2 rounded-full bg-mist overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-[width] ${bad ? 'bg-coral' : 'bg-mint'}`}
+                  style={{ width: `${Math.min(100, (count / max) * 100)}%` }}
+                />
               </div>
-            )}
-          </div>
+              <span
+                className={`text-sm tabular-nums ${bad ? 'text-coral font-bold' : 'text-muted'}`}
+              >
+                {count.toLocaleString()}/{max.toLocaleString()}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
-          <label className="flex items-start gap-2 text-[11px] text-slate-300 leading-relaxed">
-            <input
-              type="checkbox"
-              checked={tiktokTermsAccepted}
-              onChange={(e) => setTiktokTermsAccepted(e.target.checked)}
-              className="mt-0.5"
-            />
-            <span>
-              ฉันยินยอมตามข้อกำหนดการใช้งานและนโยบายเพลงของ TikTok สำหรับการเผยแพร่วิดีโอโดยตรง
-            </span>
-          </label>
-        </div>
-      )}
+/* ---------- 3. เวลา ---------- */
+const MODES: { id: ScheduleMode; icon: typeof Zap; title: string; hint: string }[] = [
+  { id: 'now', icon: Zap, title: 'โพสต์เลย', hint: 'ส่งทันที' },
+  { id: 'scheduled', icon: CalendarClock, title: 'เลือกเวลา', hint: 'วันและเวลาที่ต้องการ' },
+  { id: 'staggered', icon: ListVideo, title: 'ทยอยโพสต์', hint: 'เว้นห่างทีละคลิป' },
+  { id: 'recurring', icon: Repeat, title: 'คิวประจำ', hint: 'วันเดิม เวลาเดิม' },
+];
 
-      {/* 4 Schedule Modes */}
-      <div className="border-t border-slate-800 pt-3 space-y-3">
-        <div className="flex items-center gap-2 text-xs font-medium text-slate-200">
-          <CalendarClock className="w-4 h-4 text-sky-400" />
-          <span>เวลาโพสต์ (เวลาไทย Asia/Bangkok)</span>
-        </div>
+function nextDays(): { date: string; label: string; day: string }[] {
+  return Array.from({ length: 7 }, (_, i) => {
+    const p = utcIsoToBangkokParts(new Date(Date.now() + i * 86400000).toISOString());
+    return {
+      date: p.date,
+      label: i === 0 ? 'วันนี้' : i === 1 ? 'พรุ่งนี้' : DAYS_TH[p.dayOfWeek],
+      day: String(Number(p.date.slice(8))),
+    };
+  });
+}
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-          {(
-            [
-              ['now', 'โพสต์เลย'],
-              ['scheduled', 'กำหนดวันเวลา'],
-              ['staggered', 'ทยอยโพสต์'],
-              ['recurring', 'คิวประจำ'],
-            ] as const
-          ).map(([modeKey, label]) => (
+function TimeStep({
+  c,
+  onChangeSlots,
+}: {
+  c: Composer;
+  onChangeSlots: (next: WorkspaceDoc['recurringSlots']) => void;
+}) {
+  const [day, setDay] = useState<DayKey>('1');
+  const [slot, setSlot] = useState('18:00');
+  const days = nextDays();
+  const picksTime = c.scheduleMode === 'scheduled' || c.scheduleMode === 'staggered';
+
+  const addSlot = () => {
+    const current = c.recurringSlots[day] || [];
+    if (!/^\d{2}:\d{2}$/.test(slot) || current.includes(slot)) return;
+    onChangeSlots({ ...c.recurringSlots, [day]: [...current, slot].sort() });
+  };
+
+  return (
+    <div className="space-y-4">
+      <div role="group" aria-label="รูปแบบเวลาโพสต์" className="grid grid-cols-2 gap-2">
+        {MODES.map(({ id, icon: Icon, title, hint }) => {
+          const on = c.scheduleMode === id;
+          return (
             <button
-              key={modeKey}
+              key={id}
               type="button"
-              onClick={() => setScheduleMode(modeKey)}
-              className={`py-1.5 px-2 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
-                scheduleMode === modeKey
-                  ? 'bg-sky-500/15 border-sky-500 text-sky-300'
-                  : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
+              aria-pressed={on}
+              onClick={() => c.setScheduleMode(id)}
+              className={`p-3 rounded-2xl text-left transition-all ${
+                on ? 'bg-sun' : 'bg-mist hover:bg-line'
               }`}
             >
-              {label}
+              <Icon className="w-5 h-5 mb-1" />
+              <span className="block font-semibold">{title}</span>
+              <span className={`block text-sm ${on ? 'text-ink' : 'text-muted'}`}>{hint}</span>
             </button>
-          ))}
-        </div>
+          );
+        })}
+      </div>
 
-        {(scheduleMode === 'scheduled' || scheduleMode === 'staggered') && (
+      {picksTime && (
+        <div className="rise space-y-4">
+          <div className="grid grid-cols-7 gap-1">
+            {days.map((d) => {
+              const on = c.scheduledDate === d.date;
+              return (
+                <button
+                  key={d.date}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => c.setScheduledDate(d.date)}
+                  className={`py-2 rounded-xl text-center transition-colors ${
+                    on ? 'bg-ink text-white' : 'bg-mist hover:bg-line'
+                  }`}
+                >
+                  <span className="block text-[11px] leading-tight whitespace-nowrap">{d.label}</span>
+                  <span className="block font-display text-lg leading-tight">{d.day}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="text-center">
+            <Flaps text={c.scheduledTime || '--:--'} size="lg" />
+          </div>
+          <SkyDial
+            label="เลื่อนเลือกเวลาโพสต์"
+            value={minutesOf(c.scheduledTime)}
+            onChange={(m) => c.setScheduledTime(timeOf(m))}
+          />
           <div className="grid grid-cols-2 gap-2">
             <input
               type="date"
               aria-label="วันที่โพสต์"
-              value={scheduledDate}
-              onChange={(e) => setScheduledDate(e.target.value)}
-              className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-100 font-mono"
+              value={c.scheduledDate}
+              onChange={(e) => c.setScheduledDate(e.target.value)}
+              className="field"
             />
             <input
               type="time"
               aria-label="เวลาโพสต์"
-              value={scheduledTime}
-              onChange={(e) => setScheduledTime(e.target.value)}
-              className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-100 font-mono"
+              value={c.scheduledTime}
+              onChange={(e) => c.setScheduledTime(e.target.value)}
+              className="field"
             />
           </div>
-        )}
+          {c.isPast && (
+            <p role="alert" className="note note-warn">
+              เวลานี้ผ่านไปแล้ว เลื่อนไปข้างหน้าอีกนิด
+            </p>
+          )}
+        </div>
+      )}
 
-        {scheduleMode === 'staggered' && (
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-slate-400 whitespace-nowrap">เว้นห่างคลิปละ</span>
+      {c.scheduleMode === 'staggered' && (
+        <div className="rise flex items-center gap-2">
+          <span className="font-semibold whitespace-nowrap">เว้นคลิปละ</span>
+          <input
+            type="number"
+            min={1}
+            aria-label="ระยะห่าง"
+            value={c.staggerInterval}
+            onChange={(e) => c.setStaggerInterval(Math.max(1, Number(e.target.value) || 1))}
+            className="field !w-24"
+          />
+          <select
+            aria-label="หน่วยเวลา"
+            value={c.staggerUnit}
+            onChange={(e) => c.setStaggerUnit(e.target.value as IntervalUnit)}
+            className="field"
+          >
+            <option value="minutes">นาที</option>
+            <option value="hours">ชั่วโมง</option>
+            <option value="days">วัน</option>
+          </select>
+        </div>
+      )}
+
+      {c.scheduleMode === 'recurring' && (
+        <div className="rise space-y-3">
+          <div className="grid grid-cols-7 gap-1">
+            {DAYS_TH.map((label, i) => {
+              const k = String(i) as DayKey;
+              const n = c.recurringSlots[k]?.length || 0;
+              const on = day === k;
+              return (
+                <button
+                  key={k}
+                  type="button"
+                  aria-pressed={on}
+                  aria-label={`${label} มี ${n} เวลา`}
+                  onClick={() => setDay(k)}
+                  className={`py-2 rounded-xl transition-colors ${
+                    on ? 'bg-ink text-white' : 'bg-mist hover:bg-line'
+                  }`}
+                >
+                  <span className="block font-semibold text-sm">{label}</span>
+                  <span className="flex justify-center gap-0.5 h-2 mt-1">
+                    {Array.from({ length: Math.min(3, n) }, (_, j) => (
+                      <i key={j} className={`w-1.5 h-1.5 rounded-full ${on ? 'bg-sun' : 'bg-mint'}`} />
+                    ))}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex gap-2">
             <input
-              type="number"
-              min={1}
-              value={staggerInterval}
-              onChange={(e) => setStaggerInterval(Math.max(1, Number(e.target.value) || 1))}
-              className="w-20 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-100 font-mono"
+              type="time"
+              aria-label="เวลาใหม่"
+              value={slot}
+              onChange={(e) => setSlot(e.target.value)}
+              className="field"
             />
+            <button type="button" onClick={addSlot} className="btn btn-ink">
+              <Plus className="w-4 h-4" /> เพิ่ม
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {(c.recurringSlots[day] || []).length === 0 ? (
+              <p className="text-sm text-muted">วันนี้ยังว่าง เพิ่มเวลาที่อยากโพสต์ได้เลย</p>
+            ) : (
+              (c.recurringSlots[day] || []).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  aria-label={`ลบเวลา ${t}`}
+                  onClick={() =>
+                    onChangeSlots({
+                      ...c.recurringSlots,
+                      [day]: c.recurringSlots[day].filter((x) => x !== t),
+                    })
+                  }
+                  className="pop btn btn-soft btn-sm tabular-nums"
+                >
+                  {t} <X className="w-4 h-4" />
+                </button>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {c.plan.error ? (
+        <p className="note note-warn">{c.plan.error}</p>
+      ) : (
+        c.scheduleMode !== 'now' &&
+        c.selected.length > 0 && (
+          <ol className="space-y-1">
+            {c.selected.slice(0, 6).map((v, i) => (
+              <li key={v.id} className="flex items-baseline gap-2 text-sm">
+                <span className="truncate flex-1 text-muted">{v.fileName}</span>
+                <span className="font-semibold whitespace-nowrap">
+                  {utcIsoToBangkokParts(c.plan.times[i] || '').shortDisplay} น.
+                </span>
+              </li>
+            ))}
+            {c.selected.length > 6 && (
+              <li className="text-sm text-muted">และอีก {c.selected.length - 6} คลิป</li>
+            )}
+          </ol>
+        )
+      )}
+      <p className="text-sm text-muted">ทุกเวลาเป็นเวลาไทย</p>
+    </div>
+  );
+}
+
+/* ---------- 4. ตัวเลือกเฉพาะแพลตฟอร์ม ---------- */
+function Tick({
+  checked,
+  disabled,
+  onChange,
+  children,
+}: {
+  checked: boolean;
+  disabled?: boolean;
+  onChange: (v: boolean) => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <label className="flex items-start gap-3 py-1.5 cursor-pointer leading-snug">
+      <input
+        type="checkbox"
+        className="check"
+        checked={checked}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      <span>{children}</span>
+    </label>
+  );
+}
+
+const TIKTOK_PRIVACY: Record<string, string> = {
+  PUBLIC_TO_EVERYONE: 'ทุกคน',
+  MUTUAL_FOLLOW_FRIENDS: 'เพื่อนที่ติดตามกัน',
+  FOLLOWER_OF_CREATOR: 'ผู้ติดตาม',
+  SELF_ONLY: 'เฉพาะฉัน',
+};
+
+function OptionsStep({ c, onRefreshTikTok }: { c: Composer; onRefreshTikTok: () => void }) {
+  const yt = c.activePlatforms.includes('youtube');
+  const tt = c.activePlatforms.includes('tiktok');
+  const info = c.connections.tiktok?.creatorInfo;
+  const o = c.options;
+
+  if (!yt && !tt) {
+    return (
+      <p className="text-muted leading-relaxed">
+        ปลายทางที่เลือกไว้ไม่มีอะไรต้องตั้งเพิ่ม ถ้าเลือก YouTube หรือ TikTok ตัวเลือกจะขึ้นที่นี่
+      </p>
+    );
+  }
+  return (
+    <div className="space-y-6">
+      {yt && (
+        <section className="space-y-3">
+          <h3 className="flex items-center gap-2 text-lg">
+            <PlatformLogo platform="youtube" className="w-6 h-6" /> YouTube
+          </h3>
+          <Segments
+            label="ใครเห็นคลิปบน YouTube"
+            value={(o.youtubePrivacy || 'public') as YouTubePrivacy}
+            onChange={(v) => c.patchOptions({ youtubePrivacy: v })}
+            items={[
+              ['public', 'สาธารณะ'],
+              ['unlisted', 'ไม่แสดง'],
+              ['private', 'ส่วนตัว'],
+            ]}
+          />
+          <Tick
+            checked={Boolean(o.youtubeMadeForKids)}
+            onChange={(v) => c.patchOptions({ youtubeMadeForKids: v })}
+          >
+            คลิปนี้ทำมาเพื่อเด็ก
+          </Tick>
+        </section>
+      )}
+
+      {tt && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="flex items-center gap-2 text-lg">
+              <PlatformLogo platform="tiktok" className="w-6 h-6" /> TikTok
+            </h3>
+            <button type="button" onClick={onRefreshTikTok} className="btn btn-soft btn-sm">
+              <RefreshCw className="w-4 h-4" /> อัปเดตสิทธิ์
+            </button>
+          </div>
+          {info?.creatorNickname && (
+            <p className="text-sm text-muted">โพสต์ในชื่อ {info.creatorNickname}</p>
+          )}
+          <div>
+            <label htmlFor="tt-privacy" className="field-label">
+              ใครเห็นคลิปนี้
+            </label>
             <select
-              aria-label="หน่วยเวลาทยอยโพสต์"
-              value={staggerUnit}
-              onChange={(e) => setStaggerUnit(e.target.value as IntervalUnit)}
-              className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-100"
+              id="tt-privacy"
+              value={o.tiktokPrivacyLevel}
+              onChange={(e) =>
+                c.patchOptions({ tiktokPrivacyLevel: e.target.value as TikTokPrivacy })
+              }
+              className="field"
             >
-              <option value="minutes">นาที</option>
-              <option value="hours">ชั่วโมง</option>
-              <option value="days">วัน</option>
+              <option value="">กรุณาเลือก</option>
+              {(
+                info?.privacyLevelOptions || [
+                  'PUBLIC_TO_EVERYONE',
+                  'MUTUAL_FOLLOW_FRIENDS',
+                  'SELF_ONLY',
+                ]
+              ).map((p) => (
+                <option key={p} value={p}>
+                  {TIKTOK_PRIVACY[p] || p}
+                </option>
+              ))}
             </select>
           </div>
-        )}
-
-        {scheduleMode === 'recurring' && (
-          <div className="space-y-2 p-3 rounded-lg bg-slate-950 border border-slate-800">
-            <div className="grid grid-cols-7 gap-1">
-              {DAYS_TH.map((dLabel, idx) => {
-                const k = String(idx) as '0' | '1' | '2' | '3' | '4' | '5' | '6';
-                const count = recurringSlots[k]?.length || 0;
-                return (
-                  <button
-                    key={k}
-                    type="button"
-                    onClick={() => setSelectedRecurringDay(k)}
-                    className={`py-1 rounded text-[11px] font-medium transition-colors ${
-                      selectedRecurringDay === k
-                        ? 'bg-sky-500 text-slate-950'
-                        : count > 0
-                          ? 'bg-slate-800 text-sky-300'
-                          : 'bg-slate-900 text-slate-400'
-                    }`}
-                  >
-                    {dLabel}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="flex items-center gap-2">
-              <input
-                type="time"
-                aria-label="เพิ่มเวลาคิวประจำ"
-                value={newSlotTime}
-                onChange={(e) => setNewSlotTime(e.target.value)}
-                className="flex-1 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-xs font-mono text-slate-100"
-              />
-              <button
-                type="button"
-                onClick={addRecurringSlot}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-100"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>เพิ่มเวลา</span>
-              </button>
-            </div>
-
-            <div className="flex flex-wrap gap-1.5">
-              {(recurringSlots[selectedRecurringDay] || []).length === 0 ? (
-                <span className="text-[11px] text-slate-500">
-                  ยังไม่มีเวลาในวัน{DAYS_TH[Number(selectedRecurringDay)]}
-                </span>
-              ) : (
-                (recurringSlots[selectedRecurringDay] || []).map((t: string) => (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => removeRecurringSlot(selectedRecurringDay, t)}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-rose-950 text-[11px] font-mono text-slate-200"
-                    title="คลิกเพื่อลบเวลานี้"
-                  >
-                    <span>{t}</span>
-                    <span>×</span>
-                  </button>
-                ))
-              )}
-            </div>
+          <div>
+            <p className="field-label !mb-0">ให้คนดูทำอะไรได้บ้าง</p>
+            <Tick
+              disabled={info?.commentDisabled}
+              checked={!info?.commentDisabled && Boolean(o.tiktokAllowComment)}
+              onChange={(v) => c.patchOptions({ tiktokAllowComment: v })}
+            >
+              แสดงความคิดเห็น
+            </Tick>
+            <Tick
+              disabled={info?.duetDisabled}
+              checked={!info?.duetDisabled && Boolean(o.tiktokAllowDuet)}
+              onChange={(v) => c.patchOptions({ tiktokAllowDuet: v })}
+            >
+              Duet
+            </Tick>
+            <Tick
+              disabled={info?.stitchDisabled}
+              checked={!info?.stitchDisabled && Boolean(o.tiktokAllowStitch)}
+              onChange={(v) => c.patchOptions({ tiktokAllowStitch: v })}
+            >
+              Stitch
+            </Tick>
           </div>
-        )}
-      </div>
+          <div>
+            <Tick
+              checked={Boolean(o.tiktokCommercialContent)}
+              onChange={(v) => c.patchOptions({ tiktokCommercialContent: v })}
+            >
+              คลิปนี้เป็นเนื้อหาเชิงพาณิชย์
+            </Tick>
+            {o.tiktokCommercialContent && (
+              <div className="rise pl-8">
+                <Tick
+                  checked={Boolean(o.tiktokBrandOrganic)}
+                  onChange={(v) => c.patchOptions({ tiktokBrandOrganic: v })}
+                >
+                  แบรนด์ของตัวเอง
+                </Tick>
+                <Tick
+                  checked={Boolean(o.tiktokBrandedContent)}
+                  onChange={(v) => c.patchOptions({ tiktokBrandedContent: v })}
+                >
+                  มีผู้สนับสนุน
+                </Tick>
+              </div>
+            )}
+            <Tick
+              checked={Boolean(o.tiktokTermsAccepted)}
+              onChange={(v) => c.patchOptions({ tiktokTermsAccepted: v })}
+            >
+              ยินยอมตามข้อกำหนดการใช้งานและนโยบายเพลงของ TikTok
+            </Tick>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
 
-      {/* Primary Publish Button */}
-      <button
-        type="button"
-        disabled={displayedVideos.length === 0 || activePlatforms.length === 0 || isUploadingAny}
-        onClick={handleSubmit}
-        className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-semibold text-sm transition-colors"
+/* ---------- แผงรวม ---------- */
+export function VideoComposerPanel({
+  c,
+  onChangeRecurringSlots,
+  onRefreshTikTokCreatorInfo,
+}: {
+  c: Composer;
+  onChangeRecurringSlots: (next: WorkspaceDoc['recurringSlots']) => void;
+  onRefreshTikTokCreatorInfo: () => void;
+}) {
+  const needsOptions = c.activePlatforms.includes('youtube') || c.activePlatforms.includes('tiktok');
+  const steps: { id: StepId; label: string; icon: typeof Film; done: boolean }[] = [
+    { id: 'clip', label: 'คลิป', icon: Film, done: c.selected.length > 0 && !c.isUploading },
+    {
+      id: 'caption',
+      label: 'ข้อความ',
+      icon: MessageSquareText,
+      done: Boolean(c.globalContent.caption.trim()) && !c.missingTitle,
+    },
+    { id: 'time', label: 'เวลา', icon: CalendarClock, done: !c.plan.error && !c.isPast },
+    {
+      id: 'options',
+      label: 'ตัวเลือก',
+      icon: SlidersHorizontal,
+      done: needsOptions && !c.missingTikTok,
+    },
+  ];
+
+  return (
+    <div className="flex flex-col min-h-0 h-full">
+      <div role="tablist" aria-label="ขั้นตอนเตรียมโพสต์" className="grid grid-cols-4 gap-1 p-3 pb-0">
+        {steps.map(({ id, label, icon: Icon, done }) => {
+          const on = c.step === id;
+          return (
+            <button
+              key={id}
+              id={`tab-${id}`}
+              type="button"
+              role="tab"
+              aria-selected={on}
+              aria-controls="composer-panel"
+              onClick={() => c.setStep(id)}
+              className={`relative py-2.5 rounded-2xl text-center transition-colors ${
+                on ? 'bg-ink text-white' : 'text-muted hover:bg-mist hover:text-ink'
+              }`}
+            >
+              <Icon className="w-5 h-5 mx-auto" />
+              <span className="block text-sm font-semibold mt-0.5">{label}</span>
+              {done && (
+                <span className="pop absolute top-1 right-1.5 w-5 h-5 rounded-full bg-mint text-white grid place-items-center">
+                  <Check className="w-3 h-3" strokeWidth={4} />
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+      <div
+        key={c.step}
+        id="composer-panel"
+        role="tabpanel"
+        aria-labelledby={`tab-${c.step}`}
+        className="rise flex-1 min-h-0 overflow-y-auto p-5"
       >
-        <Send className="w-4 h-4" />
-        <span>
-          {isUploadingAny
-            ? 'กำลังอัปโหลดวิดีโอ...'
-            : displayedVideos.length === 0
-              ? 'กรุณาอัปโหลดวิดีโอก่อน'
-              : activePlatforms.length === 0
-                ? 'ลากเส้นเชื่อมแพลตฟอร์มปลายทางก่อน'
-                : `เริ่มโพสต์ (${displayedVideos.length} วิดีโอ → ${activePlatforms.length} แพลตฟอร์ม)`}
-        </span>
-      </button>
+        {c.step === 'clip' && <ClipStep c={c} />}
+        {c.step === 'caption' && <CaptionStep c={c} />}
+        {c.step === 'time' && <TimeStep c={c} onChangeSlots={onChangeRecurringSlots} />}
+        {c.step === 'options' && <OptionsStep c={c} onRefreshTikTok={onRefreshTikTokCreatorInfo} />}
+      </div>
     </div>
   );
 }

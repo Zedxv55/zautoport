@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import {
   createUserWithEmailAndPassword,
   sendEmailVerification,
@@ -8,29 +8,13 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
-import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'motion/react';
-import {
-  ArrowLeft,
-  ArrowRight,
-  CheckCircle2,
-  ExternalLink,
-  Eye,
-  EyeOff,
-  Loader2,
-  Lock,
-  Mail,
-  RefreshCw,
-} from 'lucide-react';
+import { ArrowLeft, ExternalLink, Eye, EyeOff, Loader2 } from 'lucide-react';
 import { auth, googleProvider } from '../lib/firebase';
 import { evaluatePasswordStrength, mapFirebaseAuthError } from '../utils/authHelpers';
 import { AutoportLogo } from './AutoportLogo';
 import { AuthShowcase } from './AuthShowcase';
-import { PlatformLogo } from './PlatformLogos';
-import type { PlatformId } from '../types/autoport';
 
 export type LegalPageKind = 'privacy' | 'terms' | 'data-deletion';
-
-const MOBILE_PLATFORMS: PlatformId[] = ['facebook', 'instagram', 'youtube', 'tiktok'];
 
 function GoogleGLogo() {
   return (
@@ -65,7 +49,6 @@ export function EmailVerificationGate({
   const [busyAction, setBusyAction] = useState<'check' | 'resend' | null>(null);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
-  const prefersReducedMotion = useReducedMotion();
   const isBusy = busyAction !== null;
 
   const handleResend = async () => {
@@ -103,105 +86,51 @@ export function EmailVerificationGate({
   };
 
   return (
-    <MotionConfig reducedMotion="user">
-      <div className="min-h-screen relative overflow-hidden bg-[#070B14] text-slate-100 flex items-center justify-center p-5 sm:p-6">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-24 -left-24 w-[380px] h-[380px] rounded-full bg-[#38BDF8]/14 blur-[120px]"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -bottom-24 -right-24 w-[380px] h-[380px] rounded-full bg-[#8B5CF6]/16 blur-[120px]"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 auth-node-grid opacity-35"
-        />
-
-        <motion.div
-          initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.35, ease: 'easeOut' }}
-          className="relative z-10 max-w-[440px] w-full bg-[#0D1320]/95 border border-slate-800/90 rounded-2xl p-6 sm:p-8 shadow-2xl shadow-black/50 backdrop-blur-md space-y-6"
+    <AuthShowcase>
+      <h1 className="text-3xl">เช็กอีเมลหน่อยนะ</h1>
+      <p className="mt-2 text-muted leading-relaxed">
+        เราส่งลิงก์ยืนยันไปที่ <b className="text-ink break-all">{user.email}</b>{' '}
+        กดลิงก์นั้นแล้วกลับมากดปุ่มด้านล่าง ถ้าไม่เจอ ลองดูในสแปม
+      </p>
+      <div className="mt-5 space-y-3">
+        {message && (
+          <p role="status" className="note note-ok">
+            {message}
+          </p>
+        )}
+        {error && (
+          <p role="alert" className="note note-bad">
+            {error}
+          </p>
+        )}
+        <button
+          type="button"
+          disabled={isBusy}
+          onClick={handleCheck}
+          className="btn btn-go w-full !min-h-14 !text-lg"
         >
-          <div className="flex items-center justify-between">
-            <AutoportLogo size="md" />
-          </div>
-
-          <div className="space-y-2.5">
-            <div className="inline-flex items-center gap-2 text-sky-400 text-xs font-medium">
-              <Mail className="w-4 h-4 shrink-0" />
-              <span>ยืนยันอีเมลเพื่อเริ่มใช้งาน</span>
-            </div>
-            <h1 className="font-display text-2xl font-bold text-slate-50">
-              ตรวจสอบกล่องอีเมลของคุณ
-            </h1>
-            <p className="text-sm text-slate-400 leading-relaxed">
-              เราส่งลิงก์ยืนยันไปที่{' '}
-              <span className="text-slate-100 font-medium break-all">{user.email}</span>{' '}
-              กรุณากดยืนยันในอีเมลก่อนเข้าใช้งานพื้นที่ทำงาน Autoport
-            </p>
-          </div>
-
-          {message && (
-            <div
-              role="status"
-              className="p-3.5 rounded-xl bg-emerald-950/60 border border-emerald-800/70 text-emerald-200 text-xs leading-relaxed"
-            >
-              {message}
-            </div>
-          )}
-
-          {error && (
-            <div
-              role="alert"
-              className="p-3.5 rounded-xl bg-rose-950/60 border border-rose-800/70 text-rose-200 text-xs leading-relaxed"
-            >
-              {error}
-            </div>
-          )}
-
-          <div className="space-y-3">
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={handleCheck}
-              className="w-full h-12 inline-flex items-center justify-center gap-2 px-4 rounded-xl bg-gradient-to-r from-[#38BDF8] to-[#8B5CF6] hover:brightness-110 disabled:opacity-50 text-slate-950 font-semibold text-sm transition-all cursor-pointer disabled:cursor-not-allowed"
-            >
-              {busyAction === 'check' ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <CheckCircle2 className="w-4 h-4" />
-              )}
-              <span>ฉันยืนยันอีเมลแล้ว (ตรวจสอบสถานะ)</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={handleResend}
-              className="w-full h-12 inline-flex items-center justify-center gap-2 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 disabled:opacity-50 text-slate-200 font-medium text-sm transition-colors cursor-pointer disabled:cursor-not-allowed"
-            >
-              {busyAction === 'resend' ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <RefreshCw className="w-4 h-4" />
-              )}
-              <span>ส่งอีเมลยืนยันอีกครั้ง</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={() => signOut(auth)}
-              className="w-full py-2 text-xs text-slate-400 hover:text-slate-200 transition-colors cursor-pointer disabled:opacity-50"
-            >
-              ออกจากระบบ
-            </button>
-          </div>
-        </motion.div>
+          {busyAction === 'check' && <Loader2 className="w-5 h-5 animate-spin" />}
+          ยืนยันแล้ว เข้าแอปเลย
+        </button>
+        <button
+          type="button"
+          disabled={isBusy}
+          onClick={handleResend}
+          className="btn btn-soft w-full !mt-5"
+        >
+          {busyAction === 'resend' && <Loader2 className="w-5 h-5 animate-spin" />}
+          ส่งอีเมลอีกครั้ง
+        </button>
+        <button
+          type="button"
+          disabled={isBusy}
+          onClick={() => signOut(auth)}
+          className="btn w-full text-muted hover:text-ink"
+        >
+          ใช้บัญชีอื่น
+        </button>
       </div>
-    </MotionConfig>
+    </AuthShowcase>
   );
 }
 
@@ -221,7 +150,6 @@ export function AuthScreen({
   const [suggestNewTab, setSuggestNewTab] = useState(false);
   const [notice, setNotice] = useState('');
 
-  const prefersReducedMotion = useReducedMotion();
   const isBusy = loadingProvider !== null;
 
   const strength = evaluatePasswordStrength(password);
@@ -302,374 +230,239 @@ export function AuthScreen({
   };
 
   const headingText =
-    mode === 'login'
-      ? 'ยินดีต้อนรับกลับมา'
-      : mode === 'register'
-        ? 'สร้างบัญชีใหม่'
-        : 'ตั้งรหัสผ่านใหม่';
-
+    mode === 'login' ? 'พร้อมบินหรือยัง' : mode === 'register' ? 'สมัครฟรี' : 'ลืมรหัสผ่าน';
   const subheadingText =
     mode === 'login'
-      ? 'เข้าสู่ระบบเพื่อจัดการเวิร์กโฟลว์วิดีโอของคุณ'
+      ? 'เข้าสู่ระบบแล้วปล่อยคลิปกัน'
       : mode === 'register'
-        ? 'เริ่มต้นเชื่อมต่อแพลตฟอร์มและวางตารางโพสต์อัตโนมัติ'
-        : 'กรอกอีเมลที่ใช้สมัครเพื่อรับลิงก์ตั้งรหัสผ่านใหม่';
-
+        ? 'ใช้เวลาไม่ถึงนาที'
+        : 'ใส่อีเมลที่ใช้สมัคร แล้วเราจะส่งลิงก์ให้';
   const strengthColor =
-    strength.score <= 1
-      ? 'bg-rose-500'
-      : strength.score === 2
-        ? 'bg-amber-400'
-        : strength.score === 3
-          ? 'bg-sky-400'
-          : 'bg-emerald-400';
-
-  const newTabHref = typeof window !== 'undefined' ? window.location.href : '/';
+    strength.score <= 1 ? 'bg-coral' : strength.score <= 2 ? 'bg-sun' : 'bg-mint';
 
   return (
-    <MotionConfig reducedMotion="user">
-      <div className="min-h-screen w-full flex flex-col lg:flex-row bg-[#0D1320] text-slate-100 overflow-x-hidden">
-        <AuthShowcase />
-
-        <main className="relative flex-1 lg:w-[45%] bg-[#0D1320] flex flex-col justify-center items-center px-5 py-6 sm:px-8 sm:py-10 overflow-hidden">
-          {/* Mobile ambient studio glows */}
-          <div
-            aria-hidden="true"
-            className="lg:hidden pointer-events-none absolute -top-24 -left-20 w-72 h-72 rounded-full bg-[#38BDF8]/14 blur-[95px]"
-          />
-          <div
-            aria-hidden="true"
-            className="lg:hidden pointer-events-none absolute -bottom-24 -right-20 w-72 h-72 rounded-full bg-[#8B5CF6]/16 blur-[95px]"
-          />
-
-          <motion.div
-            initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.35, ease: 'easeOut' }}
-            className="relative z-10 w-full max-w-[420px] space-y-5"
+    <AuthShowcase
+      footer={
+        <p className="text-center text-[15px]">
+          {mode === 'login' ? 'ยังไม่มีบัญชี?' : 'มีบัญชีแล้ว?'}{' '}
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => switchMode(mode === 'login' ? 'register' : 'login')}
+            className="font-semibold underline underline-offset-4 decoration-2 decoration-sun py-2"
           >
-            {/* Brand mark + Mobile compact platform row */}
-            <div className="flex items-center justify-between gap-3">
-              <AutoportLogo size="md" />
-              <div
-                aria-label="แพลตฟอร์มที่รองรับ"
-                className="flex lg:hidden items-center gap-1.5"
-              >
-                {MOBILE_PLATFORMS.map((platform) => (
-                  <span
-                    key={platform}
-                    className="w-7 h-7 rounded-lg bg-[#11192B] border border-slate-800 flex items-center justify-center"
-                  >
-                    <PlatformLogo platform={platform} className="w-4 h-4" />
-                  </span>
-                ))}
-              </div>
-            </div>
+            {mode === 'login' ? 'สมัครฟรี' : 'เข้าสู่ระบบ'}
+          </button>
+        </p>
+      }
+      legal={
+        <>
+          {(
+            [
+              ['privacy', 'ความเป็นส่วนตัว'],
+              ['terms', 'ข้อกำหนด'],
+              ['data-deletion', 'ลบข้อมูล'],
+            ] as const
+          ).map(([kind, label]) => (
+            <button
+              key={kind}
+              type="button"
+              onClick={() => onOpenLegal(kind)}
+              className="py-2 hover:underline underline-offset-4"
+            >
+              {label}
+            </button>
+          ))}
+        </>
+      }
+    >
+      <div key={mode} className="rise">
+        {mode === 'reset' && (
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => switchMode('login')}
+            className="inline-flex items-center gap-1.5 text-muted hover:text-ink py-1 mb-1"
+          >
+            <ArrowLeft className="w-4 h-4" /> กลับ
+          </button>
+        )}
+        <h1 className="text-3xl">{headingText}</h1>
+        <p className="text-muted mt-0.5">{subheadingText}</p>
+      </div>
 
-            {/* Dynamic Heading */}
-            <AnimatePresence mode="wait" initial={false}>
-              <motion.div
-                key={mode}
-                initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
-                transition={{ duration: 0.18, ease: 'easeOut' }}
-                className="space-y-1.5"
-              >
-                {mode === 'reset' && (
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => switchMode('login')}
-                    className="inline-flex items-center gap-1.5 text-xs font-medium text-sky-400 hover:text-sky-300 transition-colors mb-1 cursor-pointer disabled:opacity-50"
-                  >
-                    <ArrowLeft className="w-3.5 h-3.5" />
-                    <span>กลับไปหน้าเข้าสู่ระบบ</span>
-                  </button>
-                )}
-                <h1 className="font-display text-2xl sm:text-[28px] font-bold tracking-tight text-slate-50">
-                  {headingText}
-                </h1>
-                <p className="text-sm text-slate-400">{subheadingText}</p>
-              </motion.div>
-            </AnimatePresence>
+      {mode !== 'reset' && (
+        <>
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={handleGoogleSignIn}
+            className="btn w-full mt-4 !min-h-[52px] !text-base border-2 border-line hover:border-ink bg-white"
+          >
+            {loadingProvider === 'google' ? (
+              <Loader2 className="w-5 h-5 animate-spin" />
+            ) : (
+              <GoogleGLogo />
+            )}
+            ดำเนินการต่อด้วย Google
+          </button>
+          <div className="flex items-center gap-3 my-3 text-sm text-muted">
+            <i className="flex-1 border-t border-line" />
+            หรือใช้อีเมล
+            <i className="flex-1 border-t border-line" />
+          </div>
+        </>
+      )}
 
-            {/* Google Primary Button (visible in login & register, hidden in reset) */}
-            {mode !== 'reset' && (
-              <div className="space-y-4">
+      <form onSubmit={handleSubmit} noValidate className={`space-y-3 ${mode === 'reset' ? 'mt-5' : ''}`}>
+        <div>
+          <label htmlFor="auth-email" className="field-label">
+            อีเมล
+          </label>
+          <input
+            id="auth-email"
+            type="email"
+            autoComplete="email"
+            disabled={isBusy}
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            className="field"
+          />
+        </div>
+
+        {mode !== 'reset' && (
+          <div>
+            <div className="flex items-baseline justify-between">
+              <label htmlFor="auth-password" className="field-label">
+                รหัสผ่าน
+              </label>
+              {mode === 'login' && (
                 <button
                   type="button"
                   disabled={isBusy}
-                  onClick={handleGoogleSignIn}
-                  className="w-full h-12 rounded-xl bg-white hover:bg-slate-100 active:bg-slate-200 disabled:opacity-60 text-slate-900 font-semibold text-sm sm:text-[15px] inline-flex items-center justify-center gap-3 shadow-sm transition-colors cursor-pointer disabled:cursor-not-allowed"
+                  onClick={() => switchMode('reset')}
+                  className="text-sm text-muted hover:text-ink hover:underline underline-offset-4"
                 >
-                  {loadingProvider === 'google' ? (
-                    <Loader2 className="w-5 h-5 animate-spin text-slate-700" />
-                  ) : (
-                    <GoogleGLogo />
-                  )}
-                  <span>ดำเนินการต่อด้วย Google</span>
+                  ลืมรหัสผ่าน?
                 </button>
-
-                <div className="relative flex items-center py-0.5">
-                  <div className="flex-grow border-t border-slate-800" />
-                  <span className="shrink-0 mx-3.5 text-xs font-medium text-slate-500">
-                    หรือใช้อีเมล
-                  </span>
-                  <div className="flex-grow border-t border-slate-800" />
+              )}
+            </div>
+            <PasswordField
+              id="auth-password"
+              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+              disabled={isBusy}
+              value={password}
+              onChange={setPassword}
+              shown={showPassword}
+              onToggle={() => setShowPassword((p) => !p)}
+            />
+            {mode === 'register' && password.length > 0 && (
+              <div className="flex items-center gap-2 mt-2" aria-live="polite">
+                <div className="flex-1 grid grid-cols-4 gap-1">
+                  {[1, 2, 3, 4].map((n) => (
+                    <i
+                      key={n}
+                      className={`h-2 rounded-full transition-colors ${strength.score >= n ? strengthColor : 'bg-line'}`}
+                    />
+                  ))}
                 </div>
+                <span className="text-sm text-muted">{strength.label}</span>
               </div>
             )}
+          </div>
+        )}
 
-            {/* Email / Password Form */}
-            <form onSubmit={handleSubmit} noValidate className="space-y-4">
-              <div className="space-y-1.5">
-                <label htmlFor="auth-email" className="block text-xs font-medium text-slate-300">
-                  อีเมล
-                </label>
-                <div className="relative">
-                  <Mail
-                    aria-hidden="true"
-                    className="w-[18px] h-[18px] text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                  />
-                  <input
-                    id="auth-email"
-                    type="email"
-                    autoComplete="email"
-                    disabled={isBusy}
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="name@example.com"
-                    className="w-full h-12 pl-11 pr-4 rounded-xl bg-slate-950/90 border border-slate-800 text-base text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-sky-400 focus:ring-2 focus:ring-sky-400/20 disabled:opacity-60 transition-colors"
-                  />
-                </div>
-              </div>
+        {mode === 'register' && (
+          <div>
+            <label htmlFor="auth-confirm-password" className="field-label">
+              รหัสผ่านอีกครั้ง
+            </label>
+            <PasswordField
+              id="auth-confirm-password"
+              autoComplete="new-password"
+              disabled={isBusy}
+              value={confirmPassword}
+              onChange={setConfirmPassword}
+              shown={showConfirmPassword}
+              onToggle={() => setShowConfirmPassword((p) => !p)}
+              bad={hasMismatch}
+            />
+            {hasMismatch && (
+              <p role="alert" className="text-sm text-coral mt-1">
+                รหัสผ่านสองช่องยังไม่ตรงกัน
+              </p>
+            )}
+          </div>
+        )}
 
-              {mode !== 'reset' && (
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <label
-                      htmlFor="auth-password"
-                      className="block text-xs font-medium text-slate-300"
-                    >
-                      รหัสผ่าน
-                    </label>
-                    {mode === 'login' && (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => switchMode('reset')}
-                        className="text-xs font-medium text-sky-400 hover:text-sky-300 transition-colors cursor-pointer disabled:opacity-50"
-                      >
-                        ลืมรหัสผ่าน?
-                      </button>
-                    )}
-                  </div>
-                  <div className="relative">
-                    <Lock
-                      aria-hidden="true"
-                      className="w-[18px] h-[18px] text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                    />
-                    <input
-                      id="auth-password"
-                      type={showPassword ? 'text' : 'password'}
-                      autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-                      disabled={isBusy}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="อย่างน้อย 6 ตัวอักษร"
-                      className="w-full h-12 pl-11 pr-12 rounded-xl bg-slate-950/90 border border-slate-800 text-base text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-sky-400 focus:ring-2 focus:ring-sky-400/20 disabled:opacity-60 transition-colors"
-                    />
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => setShowPassword((prev) => !prev)}
-                      aria-label={showPassword ? 'ซ่อนรหัสผ่าน' : 'แสดงรหัสผ่าน'}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 w-9 h-9 rounded-lg inline-flex items-center justify-center text-slate-400 hover:text-slate-200 hover:bg-slate-800/70 transition-colors cursor-pointer"
-                    >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-
-                  {/* Password strength bar in register mode */}
-                  {mode === 'register' && password.length > 0 && (
-                    <div className="pt-1 space-y-1" aria-live="polite">
-                      <div className="grid grid-cols-4 gap-1.5">
-                        {[1, 2, 3, 4].map((step) => (
-                          <div
-                            key={step}
-                            className={`h-1.5 rounded-full transition-colors ${
-                              strength.score >= step ? strengthColor : 'bg-slate-800'
-                            }`}
-                          />
-                        ))}
-                      </div>
-                      <p className="text-[11px] text-slate-400">
-                        ความปลอดภัยรหัสผ่าน:{' '}
-                        <span className="text-slate-200 font-medium">{strength.label}</span>
-                      </p>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {mode === 'register' && (
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="auth-confirm-password"
-                    className="block text-xs font-medium text-slate-300"
-                  >
-                    ยืนยันรหัสผ่าน
-                  </label>
-                  <div className="relative">
-                    <Lock
-                      aria-hidden="true"
-                      className="w-[18px] h-[18px] text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                    />
-                    <input
-                      id="auth-confirm-password"
-                      type={showConfirmPassword ? 'text' : 'password'}
-                      autoComplete="new-password"
-                      disabled={isBusy}
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      placeholder="กรอกรหัสผ่านอีกครั้ง"
-                      className={`w-full h-12 pl-11 pr-12 rounded-xl bg-slate-950/90 border text-base text-slate-100 placeholder:text-slate-600 focus:outline-none focus:ring-2 disabled:opacity-60 transition-colors ${
-                        hasMismatch
-                          ? 'border-rose-500/80 focus:border-rose-400 focus:ring-rose-500/20'
-                          : 'border-slate-800 focus:border-sky-400 focus:ring-sky-400/20'
-                      }`}
-                    />
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => setShowConfirmPassword((prev) => !prev)}
-                      aria-label={showConfirmPassword ? 'ซ่อนยืนยันรหัสผ่าน' : 'แสดงยืนยันรหัสผ่าน'}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 w-9 h-9 rounded-lg inline-flex items-center justify-center text-slate-400 hover:text-slate-200 hover:bg-slate-800/70 transition-colors cursor-pointer"
-                    >
-                      {showConfirmPassword ? (
-                        <EyeOff className="w-4 h-4" />
-                      ) : (
-                        <Eye className="w-4 h-4" />
-                      )}
-                    </button>
-                  </div>
-                  {hasMismatch && (
-                    <p role="alert" className="text-xs text-rose-400 pt-0.5">
-                      รหัสผ่านทั้งสองช่องยังไม่ตรงกัน
-                    </p>
-                  )}
-                </div>
-              )}
-
-              {error && (
-                <div
-                  role="alert"
-                  className="p-3.5 rounded-xl bg-rose-950/60 border border-rose-800/80 text-rose-200 text-xs leading-relaxed space-y-2.5"
-                >
-                  <p>{error}</p>
-                  {suggestNewTab && (
-                    <a
-                      href={newTabHref}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-100 font-medium transition-colors"
-                    >
-                      <span>เปิดในแท็บใหม่</span>
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
-                  )}
-                </div>
-              )}
-
-              {notice && (
-                <div
-                  role="status"
-                  className="p-3.5 rounded-xl bg-emerald-950/60 border border-emerald-800/80 text-emerald-200 text-xs leading-relaxed"
-                >
-                  {notice}
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={isBusy}
-                className="w-full h-12 inline-flex items-center justify-center gap-2 px-5 rounded-xl bg-gradient-to-r from-[#38BDF8] to-[#8B5CF6] hover:brightness-110 active:brightness-95 disabled:opacity-55 text-slate-950 font-semibold text-sm sm:text-[15px] shadow-lg shadow-sky-500/15 transition-all cursor-pointer disabled:cursor-not-allowed"
+        {error && (
+          <div role="alert" className="note note-bad">
+            <p>{error}</p>
+            {suggestNewTab && (
+              <a
+                href={window.location.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 mt-2 font-semibold underline"
               >
-                {loadingProvider === 'email' ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : null}
-                <span>
-                  {loadingProvider === 'email'
-                    ? 'กำลังดำเนินการ...'
-                    : mode === 'login'
-                      ? 'เข้าสู่ระบบ'
-                      : mode === 'register'
-                        ? 'สร้างบัญชีใหม่'
-                        : 'ส่งลิงก์ตั้งรหัสผ่านใหม่'}
-                </span>
-                {loadingProvider !== 'email' && <ArrowRight className="w-4 h-4" />}
-              </button>
-            </form>
+                เปิดในแท็บใหม่ <ExternalLink className="w-4 h-4" />
+              </a>
+            )}
+          </div>
+        )}
+        {notice && (
+          <p role="status" className="note note-ok">
+            {notice}
+          </p>
+        )}
 
-            {/* Mode switch link below */}
-            <div className="text-center text-sm text-slate-400 pt-1">
-              {mode === 'login' ? (
-                <span>
-                  ยังไม่มีบัญชี?{' '}
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => switchMode('register')}
-                    className="font-semibold text-sky-400 hover:text-sky-300 transition-colors cursor-pointer disabled:opacity-50"
-                  >
-                    สมัครฟรี
-                  </button>
-                </span>
-              ) : (
-                <span>
-                  มีบัญชีอยู่แล้ว?{' '}
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => switchMode('login')}
-                    className="font-semibold text-sky-400 hover:text-sky-300 transition-colors cursor-pointer disabled:opacity-50"
-                  >
-                    เข้าสู่ระบบ
-                  </button>
-                </span>
-              )}
-            </div>
+        <button type="submit" disabled={isBusy} className="btn btn-go w-full !min-h-14 !text-lg !mt-4">
+          {loadingProvider === 'email' && <Loader2 className="w-5 h-5 animate-spin" />}
+          {mode === 'login' ? 'เข้าสู่ระบบ' : mode === 'register' ? 'สมัครเลย' : 'ส่งลิงก์ให้ฉัน'}
+        </button>
+      </form>
+    </AuthShowcase>
+  );
+}
 
-            {/* Subtle legal links */}
-            <div className="pt-4 border-t border-slate-800/70 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-[11px] text-slate-500">
-              <button
-                type="button"
-                onClick={() => onOpenLegal('privacy')}
-                className="hover:text-slate-300 transition-colors cursor-pointer"
-              >
-                นโยบายความเป็นส่วนตัว
-              </button>
-              <span aria-hidden="true">·</span>
-              <button
-                type="button"
-                onClick={() => onOpenLegal('terms')}
-                className="hover:text-slate-300 transition-colors cursor-pointer"
-              >
-                ข้อกำหนดการใช้งาน
-              </button>
-              <span aria-hidden="true">·</span>
-              <button
-                type="button"
-                onClick={() => onOpenLegal('data-deletion')}
-                className="hover:text-slate-300 transition-colors cursor-pointer"
-              >
-                วิธีลบข้อมูล
-              </button>
-            </div>
-          </motion.div>
-        </main>
-      </div>
-    </MotionConfig>
+function PasswordField({
+  id,
+  value,
+  onChange,
+  shown,
+  onToggle,
+  disabled,
+  autoComplete,
+  bad,
+}: {
+  id: string;
+  value: string;
+  onChange: (v: string) => void;
+  shown: boolean;
+  onToggle: () => void;
+  disabled: boolean;
+  autoComplete: string;
+  bad?: boolean;
+}): ReactNode {
+  return (
+    <div className="relative">
+      <input
+        id={id}
+        type={shown ? 'text' : 'password'}
+        autoComplete={autoComplete}
+        disabled={disabled}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className={`field !pr-14 ${bad ? 'is-bad' : ''}`}
+      />
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-label={shown ? 'ซ่อนรหัสผ่าน' : 'แสดงรหัสผ่าน'}
+        className="icon-btn absolute right-1 top-1"
+      >
+        {shown ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+      </button>
+    </div>
   );
 }

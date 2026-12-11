@@ -1,28 +1,37 @@
 import { useMemo, useState } from 'react';
 import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
-import {
-  AlertTriangle,
-  Calendar as CalendarIcon,
-  ChevronLeft,
-  ChevronRight,
-  Clock,
-  ExternalLink,
-  List,
-  RotateCcw,
-  XCircle,
-} from 'lucide-react';
-import { db, handleFirestoreError } from '../lib/firebase';
-import { PLATFORM_LABELS, type JobStatus, type PostJobDoc } from '../types/autoport';
+import { ChevronLeft, ChevronRight, ExternalLink, RotateCcw, X } from 'lucide-react';
+import { db } from '../lib/firebase';
+import { PLATFORM_LABELS, type JobStatus, type PostJobDoc, type VideoAssetDoc } from '../types/autoport';
 import { bangkokLocalToUtcIso, utcIsoToBangkokParts } from '../utils/scheduling';
 import { PlatformLogo } from './PlatformLogos';
+import { Flaps, PlaneIcon, useNow } from './Sky';
 
-const STATUS_META: Record<JobStatus, { label: string; color: string }> = {
-  scheduled: { label: 'รอโพสต์', color: 'text-slate-300' },
-  processing: { label: 'กำลังโพสต์', color: 'text-sky-400' },
-  published: { label: 'สำเร็จ', color: 'text-emerald-400' },
-  failed: { label: 'ผิดพลาด', color: 'text-rose-400' },
-  cancelled: { label: 'ยกเลิกแล้ว', color: 'text-slate-500' },
+const STATUS_META: Record<JobStatus, { label: string; color: string; lamp: string }> = {
+  scheduled: { label: 'รอโพสต์', color: 'text-white', lamp: 'bg-white' },
+  processing: { label: 'กำลังโพสต์', color: 'text-sun', lamp: 'bg-sun lamp-live' },
+  published: { label: 'โพสต์แล้ว', color: 'text-[#6df0b8]', lamp: 'bg-[#6df0b8]' },
+  failed: { label: 'ไม่สำเร็จ', color: 'text-[#ff9aa9]', lamp: 'bg-[#ff9aa9]' },
+  cancelled: { label: 'ยกเลิกแล้ว', color: 'text-[#a7aecd]', lamp: 'bg-[#6f78a3]' },
 };
+
+const FILTERS = [
+  ['all', 'ทั้งหมด'],
+  ['scheduled', 'รอโพสต์'],
+  ['processing', 'กำลังโพสต์'],
+  ['published', 'โพสต์แล้ว'],
+  ['failed', 'ไม่สำเร็จ'],
+  ['cancelled', 'ยกเลิกแล้ว'],
+] as const;
+
+function countdown(ms: number): string {
+  if (ms <= 0) return 'กำลังจะออก';
+  const min = Math.ceil(ms / 60000);
+  const d = Math.floor(min / 1440);
+  const h = Math.floor((min % 1440) / 60);
+  const m = min % 60;
+  return ['อีก', d && `${d} วัน`, h && `${h} ชม.`, !d && m && `${m} นาที`].filter(Boolean).join(' ');
+}
 
 const THAI_MONTHS_FULL = [
   'มกราคม',
@@ -41,9 +50,13 @@ const THAI_MONTHS_FULL = [
 
 export function QueueHistoryView({
   jobs,
+  videos,
   onNotify,
+  onCompose,
 }: {
   jobs: PostJobDoc[];
+  videos: VideoAssetDoc[];
+  onCompose: () => void;
   onNotify: (msg: { type: 'info' | 'error' | 'success'; text: string }) => void;
 }) {
   const [viewMode, setViewMode] = useState<'table' | 'calendar'>('table');
@@ -82,9 +95,6 @@ export function QueueHistoryView({
       setEditingJob(null);
       onNotify({ type: 'success', text: 'อัปเดตเวลาโพสต์เรียบร้อยแล้ว' });
     } catch (err) {
-      if (err instanceof Error && !err.message.includes('รูปแบบ')) {
-        handleFirestoreError(err, 'update', `post_jobs/${editingJob.id}`);
-      }
       onNotify({
         type: 'error',
         text: err instanceof Error ? err.message : 'ไม่สามารถแก้เวลาได้',
@@ -100,7 +110,7 @@ export function QueueHistoryView({
       });
       onNotify({ type: 'info', text: 'ยกเลิกงานโพสต์เรียบร้อยแล้ว' });
     } catch (err) {
-      handleFirestoreError(err, 'update', `post_jobs/${job.id}`);
+      onNotify({ type: 'error', text: 'ทำรายการไม่สำเร็จ ลองใหม่อีกครั้ง' });
     }
   };
 
@@ -118,7 +128,7 @@ export function QueueHistoryView({
       setUncertainRetryJob(null);
       onNotify({ type: 'success', text: 'นำงานเข้าคิวเพื่อลองโพสต์ใหม่อีกครั้งแล้ว' });
     } catch (err) {
-      handleFirestoreError(err, 'update', `post_jobs/${job.id}`);
+      onNotify({ type: 'error', text: 'ทำรายการไม่สำเร็จ ลองใหม่อีกครั้ง' });
     }
   };
 
@@ -156,337 +166,358 @@ export function QueueHistoryView({
     });
   };
 
-  return (
-    <div className="flex-1 overflow-y-auto p-4 sm:p-6 max-w-6xl w-full mx-auto space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-xl font-bold text-slate-50">คิวและประวัติการโพสต์</h1>
-          <p className="text-xs text-slate-400">
-            แสดงเวลาตามเขตเวลาไทย (Asia/Bangkok) · บันทึกข้อมูลและประมวลผลจริงบนเซิร์ฟเวอร์ด้วย UTC
-          </p>
-        </div>
+  const now = useNow();
+  const previewOf = (id: string) => videos.find((v) => v.id === id)?.previewUrl;
+  const dayOf = (ms: number) => utcIsoToBangkokParts(new Date(ms).toISOString()).date;
+  const today = dayOf(now);
+  const tomorrow = dayOf(now + 86400000);
 
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1 p-1 rounded-lg bg-[#111827] border border-slate-800">
-            <button
-              type="button"
-              onClick={() => setViewMode('table')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
-                viewMode === 'table'
-                  ? 'bg-slate-800 text-slate-50'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <List className="w-3.5 h-3.5" />
-              <span>ตาราง</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('calendar')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
-                viewMode === 'calendar'
-                  ? 'bg-slate-800 text-slate-50'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <CalendarIcon className="w-3.5 h-3.5" />
-              <span>ปฏิทิน</span>
-            </button>
-          </div>
-        </div>
-      </div>
+  const isWaiting = (j: PostJobDoc) => j.status === 'scheduled' || j.status === 'processing';
+  // ที่กำลังจะออกขึ้นก่อน (ใกล้สุดอยู่บน) แล้วตามด้วยประวัติ (ล่าสุดอยู่บน)
+  const upcoming = filteredJobs
+    .filter(isWaiting)
+    .sort((x, y) => x.scheduledAt.localeCompare(y.scheduledAt));
+  const history = filteredJobs.filter((j) => !isWaiting(j));
+  const nextJob = jobs
+    .filter((j) => j.status === 'scheduled')
+    .sort((x, y) => x.scheduledAt.localeCompare(y.scheduledAt))[0];
+  const nextLogos = nextJob
+    ? jobs.filter(
+        (j) =>
+          j.status === 'scheduled' &&
+          j.videoId === nextJob.videoId &&
+          j.scheduledAt === nextJob.scheduledAt,
+      )
+    : [];
 
-      {/* Status Filter Segmented Controls */}
-      <div className="flex flex-wrap items-center gap-1.5 p-1 bg-[#111827] border border-slate-800 rounded-lg w-fit">
-        {(
-          [
-            ['all', 'ทั้งหมด'],
-            ['scheduled', 'รอโพสต์'],
-            ['processing', 'กำลังโพสต์'],
-            ['published', 'สำเร็จ'],
-            ['failed', 'ผิดพลาด'],
-            ['cancelled', 'ยกเลิกแล้ว'],
-          ] as const
-        ).map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            onClick={() => setStatusFilter(key)}
-            className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
-              statusFilter === key
-                ? 'bg-sky-500 text-slate-950 font-semibold'
-                : 'text-slate-400 hover:text-slate-100'
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+  const dayLabel = (iso: string) => {
+    const parts = utcIsoToBangkokParts(iso);
+    return parts.date === today
+      ? 'วันนี้'
+      : parts.date === tomorrow
+        ? 'พรุ่งนี้'
+        : parts.display.split(' · ')[0];
+  };
 
-      {/* Empty State */}
-      {filteredJobs.length === 0 ? (
-        <div className="bg-[#111827] border border-slate-800 rounded-xl p-10 text-center space-y-2">
-          <Clock className="w-8 h-8 text-slate-500 mx-auto" />
-          <p className="text-sm font-medium text-slate-200">ยังไม่มีรายการโพสต์ในสถานะนี้</p>
-          <p className="text-xs text-slate-400">
-            กลับไปที่หน้าหลัก (Node) เพื่ออัปโหลดวิดีโอ ลากเส้นเชื่อมแพลตฟอร์ม และเริ่มตั้งเวลาโพสต์
-          </p>
-        </div>
-      ) : viewMode === 'table' ? (
-        <div className="bg-[#111827] border border-slate-800 rounded-xl overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-slate-800 text-[11px] text-slate-400">
-                <th className="py-3 px-4 font-medium">วิดีโอ</th>
-                <th className="py-3 px-4 font-medium">แพลตฟอร์ม</th>
-                <th className="py-3 px-4 font-medium">เวลาโพสต์ (ICT)</th>
-                <th className="py-3 px-4 font-medium">สถานะ</th>
-                <th className="py-3 px-4 font-medium">รายละเอียด / ลิงก์</th>
-                <th className="py-3 px-4 font-medium text-right">จัดการ</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/80 text-xs">
-              {filteredJobs.map((job) => {
-                const statusInfo = STATUS_META[job.status];
-                const bkk = utcIsoToBangkokParts(job.scheduledAt);
-                return (
-                  <tr key={job.id} className="hover:bg-slate-900/40 transition-colors">
-                    <td className="py-3 px-4 max-w-[200px]">
-                      <p className="font-medium text-slate-100 truncate">{job.videoFileName}</p>
-                      <p className="text-[11px] text-slate-500 truncate">{job.caption || '-'}</p>
-                    </td>
-                    <td className="py-3 px-4 whitespace-nowrap">
-                      <div className="inline-flex items-center gap-2">
-                        <PlatformLogo platform={job.platform} className="w-5 h-5" />
-                        <span className="text-slate-200">{PLATFORM_LABELS[job.platform]}</span>
-                      </div>
-                    </td>
-                    <td className="py-3 px-4 font-mono tabular-nums text-slate-300 whitespace-nowrap">
-                      {bkk.display}
-                    </td>
-                    <td className={`py-3 px-4 font-medium whitespace-nowrap ${statusInfo.color}`}>
-                      {statusInfo.label}
-                      {job.attempts > 0 && job.status !== 'published' ? ` (ลอง ${job.attempts}/3)` : ''}
-                    </td>
-                    <td className="py-3 px-4 max-w-[260px]">
-                      {job.publishedUrl ? (
-                        <a
-                          href={job.publishedUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-sky-400 hover:text-sky-300 underline underline-offset-2"
-                        >
-                          <span>เปิดโพสต์จริง</span>
-                          <ExternalLink className="w-3.5 h-3.5" />
-                        </a>
-                      ) : job.errorMessage ? (
-                        <p className="text-rose-300 leading-relaxed break-words">{job.errorMessage}</p>
-                      ) : (
-                        <span className="text-slate-500">-</span>
-                      )}
-                    </td>
-                    <td className="py-3 px-4 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-2">
-                        {job.status === 'scheduled' && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => handleOpenReschedule(job)}
-                              className="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px]"
-                            >
-                              แก้เวลา
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleCancelJob(job)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-900 border border-slate-700 hover:text-rose-300 text-slate-300 text-[11px]"
-                            >
-                              <XCircle className="w-3 h-3" />
-                              <span>ยกเลิก</span>
-                            </button>
-                          </>
-                        )}
-                        {job.status === 'failed' && (
-                          <button
-                            type="button"
-                            onClick={() => handleRetryClick(job)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-[11px]"
-                          >
-                            <RotateCcw className="w-3 h-3" />
-                            <span>ลองใหม่</span>
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      ) : (
-        <div className="bg-[#111827] border border-slate-800 rounded-xl p-4 space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="font-display text-base font-semibold text-slate-100">
-              {THAI_MONTHS_FULL[calMonth.month]} {calMonth.year + 543}
-            </h2>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => shiftMonth(-1)}
-                aria-label="เดือนก่อนหน้า"
-                className="p-1.5 rounded-lg bg-slate-900 border border-slate-800 hover:bg-slate-800 text-slate-200"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => shiftMonth(1)}
-                aria-label="เดือนถัดไป"
-                className="p-1.5 rounded-lg bg-slate-900 border border-slate-800 hover:bg-slate-800 text-slate-200"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-7 gap-1.5 text-center text-[11px] text-slate-400">
-            {['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'].map((d) => (
-              <div key={d} className="py-1 font-medium">
-                {d}
+  const renderRows = (list: PostJobDoc[]) => {
+    let lastDay = '';
+    return list.map((job) => {
+      const meta = STATUS_META[job.status];
+      const bkk = utcIsoToBangkokParts(job.scheduledAt);
+      const day = dayLabel(job.scheduledAt);
+      const showDay = day !== lastDay;
+      lastDay = day;
+      const preview = previewOf(job.videoId);
+      return (
+        <li key={job.id}>
+          {showDay && <p className="px-4 pt-4 pb-1.5 font-display text-sun">{day}</p>}
+          <div className="grid grid-cols-[auto_1fr] md:grid-cols-[auto_1fr_150px_auto] items-center gap-x-4 gap-y-3 px-4 py-3 border-t border-white/10">
+            <Flaps text={bkk.time || '--:--'} size="sm" />
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="relative shrink-0">
+                {preview ? (
+                  <video
+                    src={preview}
+                    muted
+                    playsInline
+                    preload="metadata"
+                    className="w-10 h-13 rounded-lg object-cover bg-black"
+                  />
+                ) : (
+                  <span className="block w-10 h-13 rounded-lg bg-white/10" />
+                )}
+                <PlatformLogo
+                  platform={job.platform}
+                  className="absolute -bottom-1 -right-2 w-6 h-6 rounded-full bg-white"
+                />
+              </span>
+              <div className="min-w-0 pl-1">
+                <p className="font-semibold truncate">{job.videoFileName}</p>
+                <p className="text-sm text-[#b9c0de] truncate">
+                  {PLATFORM_LABELS[job.platform]}
+                  {job.caption ? ` · ${job.caption}` : ''}
+                </p>
               </div>
-            ))}
+            </div>
+            <p className={`flex items-center gap-2 font-semibold ${meta.color}`}>
+              <span className={`lamp ${meta.lamp}`} />
+              {meta.label}
+            </p>
+            <div className="flex justify-end gap-2 md:min-w-[180px]">
+              {job.publishedUrl && (
+                <a
+                  href={job.publishedUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn btn-sm bg-white/10 hover:bg-white/20"
+                >
+                  ดูโพสต์ <ExternalLink className="w-4 h-4" />
+                </a>
+              )}
+              {job.status === 'scheduled' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenReschedule(job)}
+                    className="btn btn-sm bg-white/10 hover:bg-white/20"
+                  >
+                    เลื่อนเวลา
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleCancelJob(job)}
+                    className="btn btn-sm text-[#ff9aa9] hover:bg-white/10"
+                  >
+                    ยกเลิก
+                  </button>
+                </>
+              )}
+              {job.status === 'failed' && (
+                <button
+                  type="button"
+                  onClick={() => handleRetryClick(job)}
+                  className="btn btn-sm bg-sun text-ink"
+                >
+                  <RotateCcw className="w-4 h-4" /> ลองใหม่
+                </button>
+              )}
+            </div>
+            {job.errorMessage && job.status !== 'published' && (
+              <p className="col-span-full text-sm leading-relaxed text-[#ffb9c3] break-words">
+                {job.errorMessage}
+              </p>
+            )}
           </div>
+        </li>
+      );
+    });
+  };
 
-          <div className="grid grid-cols-7 gap-1.5">
-            {calendarDays.map((cell) => (
-              <div
-                key={cell.dateKey}
-                className={`min-h-[96px] rounded-lg border p-1.5 space-y-1 ${
-                  cell.day
-                    ? 'bg-slate-950/80 border-slate-800'
-                    : 'bg-slate-950/20 border-transparent'
+  return (
+    <div className="flex-1 overflow-y-auto bg-ink text-white pt-[92px] pb-10">
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 space-y-6">
+        {nextJob ? (
+          <section className="rise flex flex-wrap items-end justify-between gap-5">
+            <div className="min-w-0">
+              <p className="text-[#b9c0de]">เที่ยวถัดไป {dayLabel(nextJob.scheduledAt)}</p>
+              <div className="mt-2">
+                <Flaps text={utcIsoToBangkokParts(nextJob.scheduledAt).time} size="lg" />
+              </div>
+            </div>
+            <div className="min-w-0 sm:text-right">
+              <p className="font-display text-3xl sm:text-4xl text-sun">
+                {countdown(new Date(nextJob.scheduledAt).getTime() - now)}
+              </p>
+              <p className="mt-1 flex sm:justify-end items-center gap-2 text-[#dfe4f7] min-w-0">
+                <span className="truncate max-w-[260px]">{nextJob.videoFileName}</span>
+                {nextLogos.map((j) => (
+                  <PlatformLogo key={j.id} platform={j.platform} className="w-6 h-6 shrink-0" />
+                ))}
+              </p>
+            </div>
+          </section>
+        ) : (
+          <section className="rise flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h1 className="text-3xl sm:text-4xl">ยังไม่มีเที่ยวที่รอออก</h1>
+              <p className="text-[#b9c0de] mt-1">ตั้งเวลาคลิปไว้ แล้วมันจะมาโผล่บนกระดานนี้</p>
+            </div>
+            <button type="button" onClick={onCompose} className="btn btn-go">
+              <PlaneIcon className="w-5 h-5 -rotate-45" /> เตรียมคลิปใหม่
+            </button>
+          </section>
+        )}
+
+        <div className="flex items-center gap-2 overflow-x-auto py-1 -mx-4 px-4 sm:mx-0 sm:px-1 [scrollbar-width:none]">
+          <div role="group" aria-label="มุมมอง" className="flex shrink-0 p-1 rounded-2xl bg-white/10 mr-2">
+            {(
+              [
+                ['table', 'กระดาน'],
+                ['calendar', 'ปฏิทิน'],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={viewMode === id}
+                onClick={() => setViewMode(id)}
+                className={`min-h-10 px-4 rounded-xl font-semibold transition-colors ${
+                  viewMode === id ? 'bg-white text-ink' : 'hover:bg-white/10'
                 }`}
               >
-                {cell.day && (
-                  <>
-                    <div className="text-[11px] font-mono tabular-nums text-slate-400">
-                      {cell.day}
-                    </div>
-                    <div className="space-y-1">
-                      {cell.dayJobs.slice(0, 3).map((j) => {
-                        const parts = utcIsoToBangkokParts(j.scheduledAt);
-                        return (
-                          <div
-                            key={j.id}
-                            className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-[10px]"
-                            title={`${j.videoFileName} (${PLATFORM_LABELS[j.platform]}) - ${STATUS_META[j.status].label}`}
-                          >
-                            <PlatformLogo platform={j.platform} className="w-3 h-3 shrink-0" />
-                            <span className="font-mono tabular-nums text-slate-300 shrink-0">
-                              {parts.time}
-                            </span>
-                            <span className={`truncate ${STATUS_META[j.status].color}`}>
-                              {j.videoFileName}
-                            </span>
-                          </div>
-                        );
-                      })}
-                      {cell.dayJobs.length > 3 && (
-                        <div className="text-[10px] text-slate-500 pl-1">
-                          +{cell.dayJobs.length - 3} รายการ
-                        </div>
-                      )}
-                    </div>
-                  </>
-                )}
-              </div>
+                {label}
+              </button>
             ))}
           </div>
+          {FILTERS.map(([key, label]) => {
+            const n = key === 'all' ? jobs.length : jobs.filter((j) => j.status === key).length;
+            if (n === 0 && key !== 'all' && key !== statusFilter) return null;
+            return (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={statusFilter === key}
+                onClick={() => setStatusFilter(key)}
+                className={`min-h-10 px-3.5 rounded-xl font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                  statusFilter === key ? 'bg-sun text-ink' : 'text-[#dfe4f7] hover:bg-white/10'
+                }`}
+              >
+                {label} {n}
+              </button>
+            );
+          })}
         </div>
-      )}
 
-      {/* Reschedule Modal */}
+        {viewMode === 'table' ? (
+          <section className="rounded-3xl bg-[#0b0e2a] overflow-hidden ring-1 ring-white/10">
+            {filteredJobs.length === 0 ? (
+              <p className="p-12 text-center text-[#b9c0de]">กระดานยังว่าง</p>
+            ) : (
+              <>
+                {upcoming.length > 0 && <ul className="pb-2">{renderRows(upcoming)}</ul>}
+                {history.length > 0 && (
+                  <>
+                    {upcoming.length > 0 && (
+                      <h2 className="px-4 pt-5 pb-1 text-lg border-t border-white/10">ประวัติ</h2>
+                    )}
+                    <ul className="pb-2">{renderRows(history)}</ul>
+                  </>
+                )}
+              </>
+            )}
+          </section>
+        ) : (
+          <section className="rounded-3xl bg-[#0b0e2a] ring-1 ring-white/10 p-3 sm:p-5">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-2xl">
+                {THAI_MONTHS_FULL[calMonth.month]} {calMonth.year + 543}
+              </h2>
+              <div className="flex gap-1">
+                <button
+                  type="button"
+                  onClick={() => shiftMonth(-1)}
+                  aria-label="เดือนก่อนหน้า"
+                  className="icon-btn !text-white hover:!bg-white/10"
+                >
+                  <ChevronLeft className="w-6 h-6" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => shiftMonth(1)}
+                  aria-label="เดือนถัดไป"
+                  className="icon-btn !text-white hover:!bg-white/10"
+                >
+                  <ChevronRight className="w-6 h-6" />
+                </button>
+              </div>
+            </div>
+            <div className="grid grid-cols-7 gap-1 sm:gap-2">
+              {['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'].map((d) => (
+                <p key={d} className="text-center text-sm text-[#b9c0de] pb-1">
+                  {d}
+                </p>
+              ))}
+              {calendarDays.map((cell) => (
+                <div
+                  key={cell.dateKey}
+                  className={`min-h-[68px] sm:min-h-[104px] min-w-0 rounded-xl p-1.5 ${
+                    !cell.day ? '' : cell.dateKey === today ? 'bg-white/15 ring-2 ring-sun' : 'bg-white/5'
+                  }`}
+                >
+                  {cell.day && (
+                    <>
+                      <p className="font-display text-sm mb-1">{cell.day}</p>
+                      <div className="flex flex-wrap gap-1 sm:block sm:space-y-1">
+                        {cell.dayJobs.slice(0, 3).map((j) => (
+                          <span
+                            key={j.id}
+                            title={`${j.videoFileName} ${PLATFORM_LABELS[j.platform]} ${STATUS_META[j.status].label}`}
+                            className={`flex items-center gap-1.5 text-[13px] ${STATUS_META[j.status].color}`}
+                          >
+                            <PlatformLogo platform={j.platform} className="w-4 h-4 shrink-0" />
+                            <span className="hidden sm:inline tabular-nums">
+                              {utcIsoToBangkokParts(j.scheduledAt).time}
+                            </span>
+                            <span className={`hidden sm:inline lamp !w-2 !h-2 ${STATUS_META[j.status].lamp}`} />
+                          </span>
+                        ))}
+                        {cell.dayJobs.length > 3 && (
+                          <span className="text-[13px] text-[#b9c0de]">+{cell.dayJobs.length - 3}</span>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+        <p className="text-sm text-[#b9c0de]">ทุกเวลาเป็นเวลาไทย</p>
+      </div>
+
       {editingJob && (
         <div
-          className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+          className="backdrop fixed inset-0 z-50 grid place-items-center p-4"
           role="dialog"
           aria-modal="true"
-          aria-label="แก้ไขเวลาโพสต์"
+          aria-label="เลื่อนเวลาโพสต์"
         >
-          <div className="max-w-sm w-full bg-[#111827] border border-slate-800 rounded-xl p-5 space-y-4">
-            <h3 className="text-sm font-semibold text-slate-100">
-              แก้ไขเวลาโพสต์ · {PLATFORM_LABELS[editingJob.platform]}
-            </h3>
-            <p className="text-xs text-slate-400 truncate">{editingJob.videoFileName}</p>
-            <div className="grid grid-cols-2 gap-2">
-              <input
-                type="date"
-                aria-label="วันที่ใหม่"
-                value={editDate}
-                onChange={(e) => setEditDate(e.target.value)}
-                className="px-2.5 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-slate-100"
-              />
-              <input
-                type="time"
-                aria-label="เวลาใหม่"
-                value={editTime}
-                onChange={(e) => setEditTime(e.target.value)}
-                className="px-2.5 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-slate-100"
-              />
-            </div>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setEditingJob(null)}
-                className="px-3 py-1.5 rounded-lg bg-slate-800 text-xs text-slate-200"
-              >
-                ปิด
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveReschedule}
-                className="px-3.5 py-1.5 rounded-lg bg-sky-500 text-slate-950 text-xs font-semibold"
-              >
-                บันทึกเวลาใหม่
+          <div className="sheet pop max-w-sm w-full p-5 space-y-4">
+            <div className="flex items-center gap-3">
+              <PlatformLogo platform={editingJob.platform} className="w-9 h-9 shrink-0" />
+              <div className="min-w-0 flex-1">
+                <h2 className="text-xl">เลื่อนเวลา</h2>
+                <p className="text-sm text-muted truncate">{editingJob.videoFileName}</p>
+              </div>
+              <button type="button" aria-label="ปิด" onClick={() => setEditingJob(null)} className="icon-btn">
+                <X className="w-5 h-5" />
               </button>
             </div>
+            <input
+              type="date"
+              aria-label="วันที่ใหม่"
+              value={editDate}
+              onChange={(e) => setEditDate(e.target.value)}
+              className="field"
+            />
+            <input
+              type="time"
+              aria-label="เวลาใหม่"
+              value={editTime}
+              onChange={(e) => setEditTime(e.target.value)}
+              className="field"
+            />
+            <button type="button" onClick={handleSaveReschedule} className="btn btn-go w-full">
+              บันทึกเวลาใหม่
+            </button>
           </div>
         </div>
       )}
 
-      {/* Uncertain Publish Confirmation Modal */}
       {uncertainRetryJob && (
         <div
-          className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+          className="backdrop fixed inset-0 z-50 grid place-items-center p-4"
           role="dialog"
           aria-modal="true"
           aria-label="ยืนยันการลองโพสต์ซ้ำ"
         >
-          <div className="max-w-md w-full bg-[#111827] border border-amber-800/80 rounded-xl p-5 space-y-4">
-            <div className="flex items-center gap-2.5 text-amber-400">
-              <AlertTriangle className="w-5 h-5 shrink-0" />
-              <h3 className="text-sm font-semibold">ตรวจสอบก่อนลองโพสต์ใหม่</h3>
-            </div>
-            <p className="text-xs text-slate-300 leading-relaxed">
-              เกิดข้อผิดพลาดระหว่างขั้นตอนยืนยันการเผยแพร่บน {PLATFORM_LABELS[uncertainRetryJob.platform]}{' '}
-              ทำให้ระบบไม่แน่ใจว่าวิดีโอ <span className="font-semibold">{uncertainRetryJob.videoFileName}</span>{' '}
-              ถูกโพสต์ไปแล้วหรือยัง กรุณาเข้าไปตรวจสอบในบัญชีของคุณก่อนกดยืนยันเพื่อป้องกันการโพสต์ซ้ำ
+          <div className="sheet pop max-w-md w-full p-6 space-y-4">
+            <h2 className="text-xl">เช็กก่อนว่าโพสต์ไปแล้วหรือยัง</h2>
+            <p className="leading-relaxed text-muted">
+              สัญญาณขาดตอนส่ง <b className="text-ink">{uncertainRetryJob.videoFileName}</b> ไป{' '}
+              {PLATFORM_LABELS[uncertainRetryJob.platform]} เลยไม่แน่ใจว่าขึ้นแล้วหรือยัง
+              เปิดบัญชีดูก่อน จะได้ไม่โพสต์ซ้ำ
             </p>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setUncertainRetryJob(null)}
-                className="px-3.5 py-2 rounded-lg bg-slate-800 text-xs text-slate-200"
-              >
-                ยกเลิก
+            <div className="flex flex-wrap gap-3">
+              <button type="button" onClick={() => setUncertainRetryJob(null)} className="btn btn-soft">
+                ไว้ก่อน
               </button>
               <button
                 type="button"
                 onClick={() => executeRetryJob(uncertainRetryJob)}
-                className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold"
+                className="btn btn-go flex-1"
               >
-                ฉันตรวจสอบแล้ว ลองโพสต์ใหม่
+                เช็กแล้ว โพสต์ใหม่
               </button>
             </div>
           </div>

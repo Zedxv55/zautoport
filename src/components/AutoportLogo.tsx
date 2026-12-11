@@ -1,59 +1,25 @@
+import { PlaneIcon } from './Sky';
+
 export function AutoportLogo({
   size = 'md',
-  showWordmark = true,
+  onDark = true,
 }: {
-  size?: 'sm' | 'md' | 'lg';
-  showWordmark?: boolean;
+  size?: 'md' | 'lg';
+  onDark?: boolean;
 }) {
-  const iconClass = size === 'sm' ? 'w-7 h-7' : size === 'lg' ? 'w-11 h-11' : 'w-9 h-9';
-  const textClass =
-    size === 'sm' ? 'text-base' : size === 'lg' ? 'text-2xl' : 'text-xl';
-
+  const big = size === 'lg';
   return (
-    <div className="inline-flex items-center gap-2.5 select-none">
-      <svg
-        viewBox="0 0 40 40"
-        className={`${iconClass} shrink-0`}
-        aria-hidden="true"
+    <span className="inline-flex items-center gap-2.5 select-none">
+      <span
+        className={`${big ? 'w-14 h-14 rounded-[20px]' : 'w-12 h-12 rounded-2xl'} bg-sun text-ink grid place-items-center shadow-[0_8px_20px_-8px_rgb(20_24_58_/_0.7)]`}
       >
-        <defs>
-          <linearGradient id="autoport-logo-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#38BDF8" />
-            <stop offset="100%" stopColor="#8B5CF6" />
-          </linearGradient>
-        </defs>
-        <rect
-          x="1"
-          y="1"
-          width="38"
-          height="38"
-          rx="10"
-          fill="#0F172A"
-          stroke="#1E293B"
-          strokeWidth="1.5"
-        />
-        <path
-          d="M10.5 11.5v17l11-8.5-11-8.5z"
-          fill="url(#autoport-logo-grad)"
-        />
-        <path
-          d="M21 20h5M23.8 14.2l5.2-2.2M23.8 25.8l5.2 2.2"
-          stroke="#38BDF8"
-          strokeWidth="2"
-          strokeLinecap="round"
-        />
-        <circle cx="30.5" cy="11.5" r="2.2" fill="#38BDF8" />
-        <circle cx="30.5" cy="20" r="2.2" fill="#7DD3FC" />
-        <circle cx="30.5" cy="28.5" r="2.2" fill="#8B5CF6" />
-      </svg>
-
-      {showWordmark && (
-        <span
-          className={`font-display ${textClass} font-bold tracking-tight text-slate-50`}
-        >
-          Autoport
-        </span>
-      )}
-    </div>
+        <PlaneIcon className={`${big ? 'w-9 h-9' : 'w-8 h-8'} -rotate-[35deg]`} />
+      </span>
+      <span
+        className={`font-display font-medium ${big ? 'text-3xl' : 'text-2xl hidden sm:inline'} ${onDark ? 'text-white' : 'text-ink'}`}
+      >
+        Autoport
+      </span>
+    </span>
   );
 }

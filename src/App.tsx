@@ -13,7 +13,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { getDownloadURL, ref } from 'firebase/storage';
-import { LogOut, Network, CalendarClock } from 'lucide-react';
+import { AlertTriangle, CalendarClock, CheckCircle2, Clapperboard, Info, LogOut, X } from 'lucide-react';
 import { auth, db, handleFirestoreError, storage } from './lib/firebase';
 import { AuthScreen, EmailVerificationGate, type LegalPageKind } from './components/AuthScreen';
 import { AutoportLogo } from './components/AutoportLogo';
@@ -21,6 +21,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { LegalPage } from './components/LegalPages';
 import { NodeWorkspace } from './components/NodeWorkspace';
 import { QueueHistoryView } from './components/QueueHistoryView';
+import { PlaneIcon, Sky, bangkokMinutes } from './components/Sky';
 import type {
   PlatformConnectionDoc,
   PlatformId,
@@ -34,10 +35,10 @@ function createDefaultWorkspace(uid: string): WorkspaceDoc {
     ownerId: uid,
     nodePositions: {
       video: { x: 410, y: 40 },
-      facebook: { x: 40, y: 60 },
-      instagram: { x: 40, y: 340 },
-      youtube: { x: 960, y: 60 },
-      tiktok: { x: 960, y: 340 },
+      facebook: { x: 0, y: 40 },
+      instagram: { x: 0, y: 320 },
+      youtube: { x: 1020, y: 40 },
+      tiktok: { x: 1020, y: 320 },
     },
     activePlatforms: [],
     viewport: { x: 0, y: 0, zoom: 0.85 },
@@ -59,6 +60,17 @@ function getInitialLegalRoute(): LegalPageKind | null {
   if (path === '/terms') return 'terms';
   if (path === '/data-deletion') return 'data-deletion';
   return null;
+}
+
+function LoadingSky() {
+  return (
+    <Sky minutes={bangkokMinutes()} className="relative h-dvh grid place-items-center">
+      <div className="relative text-white text-center" role="status">
+        <PlaneIcon className="nudge w-14 h-14 mx-auto -rotate-45" />
+        <p className="font-display text-xl mt-4">กำลังเตรียมขึ้นบิน</p>
+      </div>
+    </Sky>
+  );
 }
 
 function AutoportApp() {
@@ -184,7 +196,10 @@ function AutoportApp() {
         }));
         setVideos((prev) => {
           const previewMap = new Map(prev.map((v) => [v.id, v]));
-          return docsList.map((d) => {
+          const known = new Set(docsList.map((d) => d.id));
+          // คลิปที่ยังอัปโหลดไม่เสร็จยังไม่มีในฐานข้อมูล ต้องเก็บไว้ไม่ให้หายจากจอ
+          const uploading = prev.filter((v) => !known.has(v.id) && (v.uploadProgress ?? 100) < 100);
+          const saved = docsList.map((d) => {
             const existingLocal = previewMap.get(d.id);
             return {
               ...d,
@@ -192,6 +207,7 @@ function AutoportApp() {
               uploadProgress: existingLocal?.uploadProgress ?? 100,
             };
           });
+          return [...saved, ...uploading];
         });
 
         for (const item of docsList) {
@@ -284,11 +300,7 @@ function AutoportApp() {
   }
 
   if (!authReady) {
-    return (
-      <div className="min-h-screen bg-[#090D16] text-slate-300 flex items-center justify-center text-sm">
-        กำลังโหลดระบบ Autoport...
-      </div>
-    );
+    return <LoadingSky />;
   }
 
   if (!user) {
@@ -304,112 +316,98 @@ function AutoportApp() {
     );
   }
 
-  return (
-    <div className="min-h-screen h-screen bg-[#090D16] text-slate-100 flex flex-col overflow-hidden">
-      {/* Top Bar Contract: 3 clean zones separated by gap-8 */}
-      <header className="px-4 sm:px-6 py-3 border-b border-slate-800 bg-[#0D1320] flex items-center justify-between gap-4 sm:gap-8 shrink-0">
-        <AutoportLogo size="sm" />
+  const waitingCount = jobs.filter((j) => j.status === 'scheduled' || j.status === 'processing').length;
+  const ToastIcon =
+    toast?.type === 'error' ? AlertTriangle : toast?.type === 'success' ? CheckCircle2 : Info;
 
-        <nav className="flex items-center gap-5 sm:gap-7 text-xs sm:text-sm font-medium text-slate-400 overflow-x-auto">
-          <button
-            type="button"
-            onClick={() => setActiveTab('canvas')}
-            className={`inline-flex items-center gap-1.5 py-1 transition-colors whitespace-nowrap shrink-0 ${
-              activeTab === 'canvas'
-                ? 'text-sky-400 border-b-2 border-sky-400'
-                : 'hover:text-slate-100'
-            }`}
-          >
-            <Network className="w-4 h-4" />
-            <span>หน้าหลัก (Node)</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('queue')}
-            className={`inline-flex items-center gap-1.5 py-1 transition-colors whitespace-nowrap shrink-0 ${
-              activeTab === 'queue'
-                ? 'text-sky-400 border-b-2 border-sky-400'
-                : 'hover:text-slate-100'
-            }`}
-          >
-            <CalendarClock className="w-4 h-4" />
-            <span>คิวและประวัติ ({jobs.length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setLegalPage('privacy')}
-            className="hidden md:inline hover:text-slate-100 transition-colors whitespace-nowrap shrink-0"
-          >
-            นโยบายความเป็นส่วนตัว
-          </button>
-          <button
-            type="button"
-            onClick={() => setLegalPage('data-deletion')}
-            className="hidden lg:inline hover:text-slate-100 transition-colors whitespace-nowrap shrink-0"
-          >
-            วิธีลบข้อมูล
-          </button>
+  return (
+    <div className="relative h-dvh flex flex-col overflow-hidden">
+      <header className="absolute top-0 inset-x-0 z-30 p-3 sm:p-4 flex items-center justify-between gap-2 pointer-events-none">
+        <div className="pointer-events-auto">
+          <AutoportLogo size="md" />
+        </div>
+
+        <nav className="pointer-events-auto flex p-1 rounded-2xl bg-white shadow-[0_10px_30px_-12px_rgb(20_24_58_/_0.6)]">
+          {(
+            [
+              ['canvas', 'โพสต์', Clapperboard],
+              ['queue', 'คิว', CalendarClock],
+            ] as const
+          ).map(([id, label, Icon]) => (
+            <button
+              key={id}
+              type="button"
+              aria-current={activeTab === id ? 'page' : undefined}
+              onClick={() => setActiveTab(id)}
+              className={`inline-flex items-center gap-2 min-h-11 px-3.5 sm:px-5 rounded-xl font-display text-[15px] transition-colors ${
+                activeTab === id ? 'bg-ink text-white' : 'text-muted hover:text-ink'
+              }`}
+            >
+              <Icon className="w-5 h-5 hidden sm:block" />
+              {label}
+              {id === 'queue' && waitingCount > 0 && (
+                <span className="min-w-6 px-1.5 rounded-full bg-sun text-ink text-sm leading-6 text-center">
+                  {waitingCount}
+                </span>
+              )}
+            </button>
+          ))}
         </nav>
 
-        <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
-            {user.photoURL ? (
-              <img
-                src={user.photoURL}
-                alt={user.displayName || user.email || 'รูปโปรไฟล์ผู้ใช้'}
-                referrerPolicy="no-referrer"
-                className="w-7 h-7 rounded-full object-cover border border-slate-700 shrink-0"
-              />
-            ) : (
-              <span
-                aria-hidden="true"
-                className="w-7 h-7 rounded-full bg-gradient-to-br from-[#38BDF8] to-[#8B5CF6] text-slate-950 font-semibold text-xs inline-flex items-center justify-center shrink-0"
-              >
-                {(user.displayName || user.email || 'A').trim().charAt(0).toUpperCase()}
-              </span>
-            )}
-            <span className="hidden md:inline text-xs font-medium text-slate-200 truncate max-w-[160px]">
-              {user.displayName || user.email}
+        <div className="pointer-events-auto flex items-center gap-1 p-1 rounded-2xl bg-white shadow-[0_10px_30px_-12px_rgb(20_24_58_/_0.6)]">
+          {user.photoURL ? (
+            <img
+              src={user.photoURL}
+              alt=""
+              referrerPolicy="no-referrer"
+              className="hidden sm:block w-9 h-9 ml-1 rounded-full object-cover"
+            />
+          ) : (
+            <span
+              aria-hidden="true"
+              className="hidden sm:grid w-9 h-9 ml-1 rounded-full bg-sun font-display place-items-center"
+            >
+              {(user.displayName || user.email || 'A').trim().charAt(0).toUpperCase()}
             </span>
-          </div>
+          )}
+          <span className="hidden lg:block px-1.5 font-semibold text-[15px] truncate max-w-[150px]">
+            {user.displayName || user.email}
+          </span>
           <button
             type="button"
+            aria-label="ออกจากระบบ"
+            title="ออกจากระบบ"
             onClick={() => {
               clearAccountState();
               void signOut(auth);
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="icon-btn !w-11 !h-11"
           >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>ออกจากระบบ</span>
+            <LogOut className="w-5 h-5" />
           </button>
         </div>
       </header>
 
       {toast && (
         <div
-          role="status"
-          className={`mx-4 mt-3 px-4 py-2.5 rounded-lg border text-xs flex items-center justify-between gap-3 shrink-0 ${
-            toast.type === 'error'
-              ? 'bg-rose-950/70 border-rose-800 text-rose-200'
-              : toast.type === 'success'
-                ? 'bg-emerald-950/70 border-emerald-800 text-emerald-200'
-                : 'bg-slate-900 border-slate-700 text-slate-200'
-          }`}
+          role={toast.type === 'error' ? 'alert' : 'status'}
+          className="pop fixed left-1/2 -translate-x-1/2 bottom-24 lg:bottom-6 z-[70] w-[min(92vw,460px)] sheet !rounded-2xl p-3 pl-4 flex items-center gap-3"
         >
-          <span>{toast.text}</span>
-          <button
-            type="button"
-            onClick={() => setToast(null)}
-            className="text-slate-400 hover:text-slate-100 shrink-0"
-          >
-            ปิด
+          <ToastIcon
+            className={`w-6 h-6 shrink-0 ${
+              toast.type === 'error' ? 'text-coral' : toast.type === 'success' ? 'text-mint' : 'text-ink'
+            }`}
+          />
+          <span className="flex-1 text-[15px] leading-snug">{toast.text}</span>
+          <button type="button" aria-label="ปิดข้อความ" onClick={() => setToast(null)} className="icon-btn">
+            <X className="w-5 h-5" />
           </button>
         </div>
       )}
 
-      {activeTab === 'canvas' ? (
-        workspace ? (
+      {/* คงหน้าโพสต์ไว้ตลอด งานที่กรอกค้างจึงไม่หายตอนสลับไปดูคิว */}
+      <div className={activeTab === 'canvas' ? 'flex flex-1 min-h-0' : 'hidden'}>
+        {workspace ? (
           <NodeWorkspace
             uid={user.uid}
             workspace={workspace}
@@ -422,12 +420,18 @@ function AutoportApp() {
             onNavigateQueue={() => setActiveTab('queue')}
           />
         ) : (
-          <div className="flex-1 flex items-center justify-center text-sm text-slate-400">
-            กำลังโหลดพื้นที่ทำงาน...
+          <div className="flex-1">
+            <LoadingSky />
           </div>
-        )
-      ) : (
-        <QueueHistoryView jobs={jobs} onNotify={showToast} />
+        )}
+      </div>
+      {activeTab === 'queue' && (
+        <QueueHistoryView
+          jobs={jobs}
+          videos={videos}
+          onNotify={showToast}
+          onCompose={() => setActiveTab('canvas')}
+        />
       )}
     </div>
   );
