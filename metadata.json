@@ -1,0 +1,6 @@
+{
+  "name": "Autoport",
+  "description": "ระบบอัตโนมัติสำหรับจัดการและเผยแพร่วิดีโอไปยัง Facebook, Instagram, YouTube และ TikTok พร้อมกันผ่านหน้าจอแบบ Node",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

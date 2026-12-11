@@ -1,0 +1,359 @@
+{
+  "entities": {
+    "Workspace": {
+      "title": "Workspace",
+      "description": "Stores a user's node canvas positions, active platform edges, viewport, and recurring queue slots.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "nodePositions": {
+          "type": "object"
+        },
+        "activePlatforms": {
+          "type": "array"
+        },
+        "viewport": {
+          "type": "object"
+        },
+        "recurringSlots": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "nodePositions", "activePlatforms", "viewport", "recurringSlots", "createdAt", "updatedAt"]
+    },
+    "VideoAsset": {
+      "title": "VideoAsset",
+      "description": "Metadata for a video uploaded directly from browser to Firebase Storage.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "storagePath": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "mimeType": {
+          "type": "string",
+          "enum": ["video/mp4", "video/quicktime", "video/webm", "video/x-msvideo"]
+        },
+        "sizeBytes": {
+          "type": "number"
+        },
+        "durationSec": {
+          "type": "number"
+        },
+        "width": {
+          "type": "number"
+        },
+        "height": {
+          "type": "number"
+        },
+        "sortOrder": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ready", "archived"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "fileName", "storagePath", "mimeType", "sizeBytes", "durationSec", "width", "height", "sortOrder", "status", "createdAt", "updatedAt"]
+    },
+    "PlatformConnection": {
+      "title": "PlatformConnection",
+      "description": "Public safe status and display metadata for a user's connected social platform (never stores secrets or tokens).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["facebook", "instagram", "youtube", "tiktok"]
+        },
+        "hasCredentials": {
+          "type": "boolean"
+        },
+        "maskedClientId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "status": {
+          "type": "string",
+          "enum": ["unconfigured", "disconnected", "connected", "needs_reconnect"]
+        },
+        "accountId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "accountName": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "accountAvatar": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "pages": {
+          "type": "array"
+        },
+        "selectedPageId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "creatorInfo": {
+          "type": "object"
+        },
+        "tokenExpiresAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "lastError": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "platform", "hasCredentials", "maskedClientId", "status", "accountId", "accountName", "accountAvatar", "pages", "selectedPageId", "creatorInfo", "tokenExpiresAt", "lastError", "updatedAt"]
+    },
+    "PlatformSecret": {
+      "title": "PlatformSecret",
+      "description": "Server-only AES-256-GCM encrypted OAuth client credentials and access/refresh tokens.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["facebook", "instagram", "youtube", "tiktok"]
+        },
+        "encryptedClientId": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "encryptedClientSecret": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "encryptedAccessToken": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "encryptedRefreshToken": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "encryptedPageTokens": {
+          "type": "string",
+          "maxLength": 16384
+        },
+        "tokenExpiresAtMs": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "platform"]
+    },
+    "PostJob": {
+      "title": "PostJob",
+      "description": "Single publishing job representing 1 video x 1 platform with UTC schedule and server transaction locking.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "batchId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "videoId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "videoFileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "storagePath": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "videoMimeType": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "videoSizeBytes": {
+          "type": "number"
+        },
+        "videoDurationSec": {
+          "type": "number"
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["facebook", "instagram", "youtube", "tiktok"]
+        },
+        "caption": {
+          "type": "string",
+          "maxLength": 5000
+        },
+        "hashtags": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "youtubeTitle": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "platformOptions": {
+          "type": "object"
+        },
+        "scheduleMode": {
+          "type": "string",
+          "enum": ["now", "scheduled", "staggered", "recurring"]
+        },
+        "scheduledAt": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 40
+        },
+        "status": {
+          "type": "string",
+          "enum": ["scheduled", "processing", "published", "failed", "cancelled"]
+        },
+        "attempts": {
+          "type": "number"
+        },
+        "lockExpiresAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "lockOwner": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "uncertainPublish": {
+          "type": "boolean"
+        },
+        "platformContainerId": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "publishedId": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "publishedUrl": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "errorMessage": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "batchId",
+        "videoId",
+        "videoFileName",
+        "storagePath",
+        "videoMimeType",
+        "videoSizeBytes",
+        "videoDurationSec",
+        "platform",
+        "caption",
+        "hashtags",
+        "youtubeTitle",
+        "platformOptions",
+        "scheduleMode",
+        "scheduledAt",
+        "status",
+        "attempts",
+        "lockExpiresAt",
+        "lockOwner",
+        "uncertainPublish",
+        "platformContainerId",
+        "publishedId",
+        "publishedUrl",
+        "errorMessage",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/workspaces/{userId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "User-scoped node graph layout, connected edges, and recurring schedule slots."
+    },
+    "/videos/{videoId}": {
+      "schema": { "$ref": "#/entities/VideoAsset" },
+      "description": "User-scoped uploaded video metadata pointing to Firebase Storage."
+    },
+    "/platform_connections/{connId}": {
+      "schema": { "$ref": "#/entities/PlatformConnection" },
+      "description": "Public safe status and account display metadata per user and platform."
+    },
+    "/platform_secrets/{connId}": {
+      "schema": { "$ref": "#/entities/PlatformSecret" },
+      "description": "Server-only encrypted OAuth credentials and tokens. Completely denied to client SDKs."
+    },
+    "/post_jobs/{jobId}": {
+      "schema": { "$ref": "#/entities/PostJob" },
+      "description": "Publishing queue and history where 1 document equals 1 video x 1 platform."
+    }
+  }
+}

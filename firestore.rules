@@ -1,0 +1,256 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isVerifiedUser() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isValidPlatform(platform) {
+      return platform in ['facebook', 'instagram', 'youtube', 'tiktok'];
+    }
+
+    function isValidWorkspace(data, userId) {
+      return data.keys().hasAll([
+        'ownerId', 'nodePositions', 'activePlatforms', 'viewport', 'recurringSlots', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'nodePositions', 'activePlatforms', 'viewport', 'recurringSlots', 'createdAt', 'updatedAt'
+      ])
+      && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+      && data.nodePositions is map
+      && data.nodePositions.keys().hasOnly(['video', 'facebook', 'instagram', 'youtube', 'tiktok'])
+      && data.activePlatforms is list
+      && data.activePlatforms.size() <= 4
+      && data.activePlatforms.hasOnly(['facebook', 'instagram', 'youtube', 'tiktok'])
+      && data.viewport is map
+      && data.viewport.keys().hasOnly(['x', 'y', 'zoom'])
+      && data.recurringSlots is map
+      && data.recurringSlots.keys().hasOnly(['0', '1', '2', '3', '4', '5', '6'])
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidVideoAsset(data) {
+      return data.keys().hasAll([
+        'ownerId', 'fileName', 'storagePath', 'mimeType', 'sizeBytes',
+        'durationSec', 'width', 'height', 'sortOrder', 'status', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'fileName', 'storagePath', 'mimeType', 'sizeBytes',
+        'durationSec', 'width', 'height', 'sortOrder', 'status', 'createdAt', 'updatedAt'
+      ])
+      && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+      && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 255
+      && data.storagePath is string && data.storagePath.size() >= 1 && data.storagePath.size() <= 512
+      && data.storagePath.matches('^users/' + request.auth.uid + '/videos/.*')
+      && data.mimeType in ['video/mp4', 'video/quicktime', 'video/webm', 'video/x-msvideo']
+      && data.sizeBytes is number && data.sizeBytes > 0 && data.sizeBytes <= 4294967296
+      && data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 43200
+      && data.width is number && data.width >= 0 && data.width <= 16384
+      && data.height is number && data.height >= 0 && data.height <= 16384
+      && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 1000
+      && data.status in ['ready', 'archived']
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidPlatformConnection(data) {
+      return data.keys().hasAll([
+        'ownerId', 'platform', 'hasCredentials', 'maskedClientId', 'status',
+        'accountId', 'accountName', 'accountAvatar', 'pages', 'selectedPageId',
+        'creatorInfo', 'tokenExpiresAt', 'lastError', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'platform', 'hasCredentials', 'maskedClientId', 'status',
+        'accountId', 'accountName', 'accountAvatar', 'pages', 'selectedPageId',
+        'creatorInfo', 'tokenExpiresAt', 'lastError', 'updatedAt'
+      ])
+      && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+      && isValidPlatform(data.platform)
+      && data.hasCredentials is bool
+      && data.maskedClientId is string && data.maskedClientId.size() <= 64
+      && data.status in ['unconfigured', 'disconnected', 'connected', 'needs_reconnect']
+      && data.accountId is string && data.accountId.size() <= 128
+      && data.accountName is string && data.accountName.size() <= 128
+      && data.accountAvatar is string && data.accountAvatar.size() <= 512
+      && data.pages is list && data.pages.size() <= 50
+      && (data.pages.size() == 0 || data.pages[0] is map)
+      && data.selectedPageId is string && data.selectedPageId.size() <= 128
+      && data.creatorInfo is map && data.creatorInfo.size() <= 20
+      && data.tokenExpiresAt is string && data.tokenExpiresAt.size() <= 64
+      && data.lastError is string && data.lastError.size() <= 500
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidPostJob(data) {
+      return data.keys().hasAll([
+        'ownerId', 'batchId', 'videoId', 'videoFileName', 'storagePath',
+        'videoMimeType', 'videoSizeBytes', 'videoDurationSec', 'platform',
+        'caption', 'hashtags', 'youtubeTitle', 'platformOptions', 'scheduleMode',
+        'scheduledAt', 'status', 'attempts', 'lockExpiresAt', 'lockOwner',
+        'uncertainPublish', 'platformContainerId', 'publishedId', 'publishedUrl',
+        'errorMessage', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'batchId', 'videoId', 'videoFileName', 'storagePath',
+        'videoMimeType', 'videoSizeBytes', 'videoDurationSec', 'platform',
+        'caption', 'hashtags', 'youtubeTitle', 'platformOptions', 'scheduleMode',
+        'scheduledAt', 'status', 'attempts', 'lockExpiresAt', 'lockOwner',
+        'uncertainPublish', 'platformContainerId', 'publishedId', 'publishedUrl',
+        'errorMessage', 'createdAt', 'updatedAt'
+      ])
+      && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+      && data.batchId is string && data.batchId.size() >= 1 && data.batchId.size() <= 64
+      && isValidId(data.videoId)
+      && data.videoFileName is string && data.videoFileName.size() >= 1 && data.videoFileName.size() <= 255
+      && data.storagePath is string && data.storagePath.size() >= 1 && data.storagePath.size() <= 512
+      && data.storagePath.matches('^users/' + request.auth.uid + '/videos/.*')
+      && data.videoMimeType is string && data.videoMimeType.size() >= 1 && data.videoMimeType.size() <= 64
+      && data.videoSizeBytes is number && data.videoSizeBytes > 0 && data.videoSizeBytes <= 4294967296
+      && data.videoDurationSec is number && data.videoDurationSec >= 0 && data.videoDurationSec <= 43200
+      && isValidPlatform(data.platform)
+      && data.caption is string && data.caption.size() <= 5000
+      && data.hashtags is string && data.hashtags.size() <= 1000
+      && data.youtubeTitle is string && data.youtubeTitle.size() <= 120
+      && data.platformOptions is map && data.platformOptions.size() <= 20
+      && data.scheduleMode in ['now', 'scheduled', 'staggered', 'recurring']
+      && data.scheduledAt is string && data.scheduledAt.size() >= 20 && data.scheduledAt.size() <= 40
+      && data.status in ['scheduled', 'processing', 'published', 'failed', 'cancelled']
+      && data.attempts is number && data.attempts >= 0 && data.attempts <= 3
+      && data.lockExpiresAt is string && data.lockExpiresAt.size() <= 40
+      && data.lockOwner is string && data.lockOwner.size() <= 128
+      && data.uncertainPublish is bool
+      && data.platformContainerId is string && data.platformContainerId.size() <= 256
+      && data.publishedId is string && data.publishedId.size() <= 256
+      && data.publishedUrl is string && data.publishedUrl.size() <= 512
+      && data.errorMessage is string && data.errorMessage.size() <= 1000
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    match /workspaces/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && userId == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidId(userId) && userId == request.auth.uid
+        && isValidWorkspace(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() && isValidId(userId) && userId == request.auth.uid
+        && isValidWorkspace(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'nodePositions', 'activePlatforms', 'viewport', 'recurringSlots', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /videos/{videoId} {
+      allow get: if isVerifiedUser() && isValidId(videoId) && existing().ownerId == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidId(videoId)
+        && isValidVideoAsset(incoming())
+        && incoming().status == 'ready'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() && isValidId(videoId)
+        && isValidVideoAsset(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().storagePath == existing().storagePath
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['sortOrder', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        );
+      allow delete: if isVerifiedUser() && isValidId(videoId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /platform_connections/{connId} {
+      allow get: if isVerifiedUser() && isValidId(connId) && existing().ownerId == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create, delete: if false;
+      allow update: if isVerifiedUser() && isValidId(connId)
+        && isValidPlatformConnection(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().platform == existing().platform
+        && incoming().status == existing().status
+        && incoming().hasCredentials == existing().hasCredentials
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['selectedPageId', 'updatedAt']);
+    }
+
+    match /platform_secrets/{connId} {
+      allow read, write: if false;
+    }
+
+    match /post_jobs/{jobId} {
+      allow get: if isVerifiedUser() && isValidId(jobId) && existing().ownerId == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidId(jobId)
+        && isValidPostJob(incoming())
+        && incoming().status == 'scheduled'
+        && incoming().attempts == 0
+        && incoming().uncertainPublish == false
+        && incoming().lockExpiresAt == ''
+        && incoming().lockOwner == ''
+        && incoming().platformContainerId == ''
+        && incoming().publishedId == ''
+        && incoming().publishedUrl == ''
+        && incoming().errorMessage == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/videos/$(incoming().videoId))
+        && get(/databases/$(database)/documents/videos/$(incoming().videoId)).data.ownerId == request.auth.uid;
+      allow update: if isVerifiedUser() && isValidId(jobId)
+        && isValidPostJob(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().batchId == existing().batchId
+        && incoming().videoId == existing().videoId
+        && incoming().platform == existing().platform
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().status != 'published'
+        && existing().status != 'cancelled'
+        && existing().status != 'processing'
+        && (
+          (existing().status == 'scheduled' && incoming().status == 'scheduled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['scheduledAt', 'updatedAt'])) ||
+          (existing().status == 'scheduled' && incoming().status == 'cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+          (existing().status == 'failed' && incoming().status == 'scheduled'
+            && incoming().attempts == 0
+            && incoming().uncertainPublish == false
+            && incoming().platformContainerId == ''
+            && incoming().errorMessage == ''
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'attempts', 'uncertainPublish', 'platformContainerId', 'errorMessage', 'scheduledAt', 'updatedAt'
+            ]))
+        );
+      allow delete: if isVerifiedUser() && isValidId(jobId)
+        && existing().ownerId == request.auth.uid
+        && existing().status != 'processing';
+    }
+  }
+}
