@@ -69,8 +69,24 @@
   transition: stroke 180ms ease, stroke-width 180ms ease;
 }
 
+@keyframes authWireDash {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+
+.auth-node-grid {
+  background-image: radial-gradient(rgba(148, 163, 184, 0.22) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.auth-wire-dash {
+  animation: authWireDash 1.8s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .react-flow__edge-path {
+  .react-flow__edge-path,
+  .auth-wire-dash {
     animation: none !important;
   }
 }

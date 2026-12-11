@@ -16,6 +16,7 @@ import { getDownloadURL, ref } from 'firebase/storage';
 import { LogOut, Network, CalendarClock } from 'lucide-react';
 import { auth, db, handleFirestoreError, storage } from './lib/firebase';
 import { AuthScreen, EmailVerificationGate, type LegalPageKind } from './components/AuthScreen';
+import { AutoportLogo } from './components/AutoportLogo';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LegalPage } from './components/LegalPages';
 import { NodeWorkspace } from './components/NodeWorkspace';
@@ -91,20 +92,41 @@ function AutoportApp() {
     return () => window.clearTimeout(t);
   }, [toast]);
 
+  const clearAccountState = useCallback(() => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    pendingPatchRef.current = {};
+    setWorkspace(null);
+    setConnections({});
+    setVideos([]);
+    setJobs([]);
+  }, []);
+
   useEffect(() => {
+    let prevUid: string | null = null;
     const unsub = onAuthStateChanged(auth, (fbUser) => {
+      const nextUid = fbUser?.uid ?? null;
+      if (prevUid !== nextUid) {
+        clearAccountState();
+        prevUid = nextUid;
+      }
       setUser(fbUser);
       setAuthReady(true);
     });
     return unsub;
-  }, []);
+  }, [clearAccountState]);
 
   const uid = user?.uid;
   const isVerified = Boolean(user?.emailVerified);
 
   // Subscribe to workspace, connections, videos, and jobs when authenticated & verified
   useEffect(() => {
-    if (!authReady || !uid || !isVerified) return;
+    if (!authReady || !uid || !isVerified) {
+      clearAccountState();
+      return;
+    }
 
     const wsRef = doc(db, 'workspaces', uid);
     const unsubWs = onSnapshot(
@@ -213,8 +235,13 @@ function AutoportApp() {
       unsubConn();
       unsubVideos();
       unsubJobs();
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      pendingPatchRef.current = {};
     };
-  }, [authReady, uid, isVerified, emailVerifiedTick]);
+  }, [authReady, uid, isVerified, emailVerifiedTick, clearAccountState]);
 
   // Debounced auto-save for workspace positions, edges, viewport, and recurring slots
   const handleSaveWorkspace = useCallback(
@@ -280,10 +307,8 @@ function AutoportApp() {
   return (
     <div className="min-h-screen h-screen bg-[#090D16] text-slate-100 flex flex-col overflow-hidden">
       {/* Top Bar Contract: 3 clean zones separated by gap-8 */}
-      <header className="px-4 sm:px-6 py-3 border-b border-slate-800 bg-[#0D1320] flex items-center justify-between gap-8 shrink-0">
-        <span className="font-display text-lg font-bold tracking-tight text-slate-50 whitespace-nowrap shrink-0">
-          Autoport
-        </span>
+      <header className="px-4 sm:px-6 py-3 border-b border-slate-800 bg-[#0D1320] flex items-center justify-between gap-4 sm:gap-8 shrink-0">
+        <AutoportLogo size="sm" />
 
         <nav className="flex items-center gap-5 sm:gap-7 text-xs sm:text-sm font-medium text-slate-400 overflow-x-auto">
           <button
@@ -326,14 +351,34 @@ function AutoportApp() {
           </button>
         </nav>
 
-        <div className="flex items-center gap-3 shrink-0">
-          <span className="hidden xl:inline text-xs text-slate-400 truncate max-w-[180px]">
-            {user.email}
-          </span>
+        <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            {user.photoURL ? (
+              <img
+                src={user.photoURL}
+                alt={user.displayName || user.email || 'รูปโปรไฟล์ผู้ใช้'}
+                referrerPolicy="no-referrer"
+                className="w-7 h-7 rounded-full object-cover border border-slate-700 shrink-0"
+              />
+            ) : (
+              <span
+                aria-hidden="true"
+                className="w-7 h-7 rounded-full bg-gradient-to-br from-[#38BDF8] to-[#8B5CF6] text-slate-950 font-semibold text-xs inline-flex items-center justify-center shrink-0"
+              >
+                {(user.displayName || user.email || 'A').trim().charAt(0).toUpperCase()}
+              </span>
+            )}
+            <span className="hidden md:inline text-xs font-medium text-slate-200 truncate max-w-[160px]">
+              {user.displayName || user.email}
+            </span>
+          </div>
           <button
             type="button"
-            onClick={() => signOut(auth)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-100 transition-colors whitespace-nowrap shrink-0"
+            onClick={() => {
+              clearAccountState();
+              void signOut(auth);
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5" />
             <span>ออกจากระบบ</span>
