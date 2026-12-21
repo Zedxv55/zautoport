@@ -21,120 +21,34 @@ export function LegalPage({
         </button>
 
         <article className="sheet p-6 sm:p-8 space-y-5 text-base text-muted leading-relaxed">
-          {kind === 'privacy' && (
-            <>
-              <h1 className="font-display text-2xl font-bold text-ink">
-                นโยบายความเป็นส่วนตัว (Privacy Policy)
-              </h1>
-              <p className="text-xs text-muted">ปรับปรุงล่าสุด: 11 ธันวาคม 2569 · Autoport</p>
-              <section className="space-y-2">
-                <h2 className="text-base font-semibold text-ink">1. ข้อมูลที่เราจัดเก็บ</h2>
-                <p>
-                  Autoport จัดเก็บเฉพาะข้อมูลที่จำเป็นต่อการให้บริการ ได้แก่ อีเมลสำหรับยืนยันตัวตนผ่าน
-                  Firebase Authentication, ไฟล์วิดีโอที่คุณอัปโหลดเข้าสู่ Firebase Storage ของบัญชีคุณเอง,
-                  ข้อมูลงานตั้งเวลาโพสต์ และข้อมูลรับรองการเชื่อมต่อ API (Client ID, Client Secret,
-                  Access Token และ Refresh Token)
-                </p>
-              </section>
-              <section className="space-y-2">
-                <h2 className="text-base font-semibold text-ink">
-                  2. การเข้ารหัสและความปลอดภัยของโทเค็น
-                </h2>
-                <p>
-                  ข้อมูลลับทั้งหมด (Client Secret, Access Token, Refresh Token) ถูกเข้ารหัสด้วยมาตรฐาน
-                  AES-256-GCM บนเซิร์ฟเวอร์ก่อนบันทึกลงฐานข้อมูล ไม่มีการส่งกลับไปยังเบราว์เซอร์
-                  และไม่มีการพิมพ์ลงบันทึกการทำงานของระบบ (Log)
-                </p>
-              </section>
-              <section className="space-y-2">
-                <h2 className="text-base font-semibold text-ink">
-                  3. การใช้งาน API ของบุคคลที่สาม
-                </h2>
-                <p>
-                  Autoport เชื่อมต่อกับ YouTube Data API v3, Facebook Graph API, Instagram Graph API
-                  และ TikTok Content Posting API ตามสิทธิ์ที่คุณกดอนุญาตผ่านหน้าต่าง OAuth ทางการเท่านั้น
-                  ไม่มีการขอเก็บรหัสผ่านบัญชีโซเชียลมีเดียของคุณ
-                </p>
-              </section>
-            </>
-          )}
-
-          {kind === 'terms' && (
-            <>
-              <h1 className="font-display text-2xl font-bold text-ink">
-                ข้อกำหนดการใช้งาน (Terms of Service)
-              </h1>
-              <p className="text-xs text-muted">ปรับปรุงล่าสุด: 11 ธันวาคม 2569 · Autoport</p>
-              <section className="space-y-2">
-                <h2 className="text-base font-semibold text-ink">1. ขอบเขตการให้บริการ</h2>
-                <p>
-                  Autoport เป็นเครื่องมือช่วยจัดการและตั้งเวลาเผยแพร่วิดีโอไปยัง Facebook Pages,
-                  Instagram Business/Creator Reels, YouTube และ TikTok ผ่าน API ทางการของแต่ละแพลตฟอร์ม
-                </p>
-              </section>
-              <section className="space-y-2">
-                <h2 className="text-base font-semibold text-ink">
-                  2. ความรับผิดชอบด้านเนื้อหาและลิขสิทธิ์
-                </h2>
-                <p>
-                  ผู้ใช้งานต้องเป็นผู้ถือสิทธิ์หรือได้รับอนุญาตในวิดีโอ เสียงประกอบ และข้อความที่เผยแพร่
-                  และต้องปฏิบัติตามหลักเกณฑ์ชุมชน รวมถึงข้อกำหนดเนื้อหาเชิงพาณิชย์ของแต่ละแพลตฟอร์ม
-                  (เช่น การเปิดเผยเนื้อหาเชิงพาณิชย์และเงื่อนไขเพลงของ TikTok หรือการระบุเนื้อหาสำหรับเด็กบน YouTube)
-                </p>
-              </section>
-              <section className="space-y-2">
-                <h2 className="text-base font-semibold text-ink">3. ข้อจำกัดของแพลตฟอร์มภายนอก</h2>
-                <p>
-                  ความสำเร็จของการโพสต์ขึ้นอยู่กับโควตา สถานะบัญชี และความพร้อมใช้งานของ API ปลายทาง
-                  ระบบมีกลไกป้องกันการโพสต์ซ้ำและการลองใหม่เมื่อเกิดข้อผิดพลาดชั่วคราว
-                </p>
-              </section>
-            </>
-          )}
-
-          {kind === 'data-deletion' && (
-            <>
-              <h1 className="font-display text-2xl font-bold text-ink">
-                วิธีการลบข้อมูลและยกเลิกการเชื่อมต่อ (Data Deletion Instructions)
-              </h1>
-              <p className="text-xs text-muted">
-                สำหรับผู้ใช้งานและผู้ตรวจสอบสิทธิ์แอป Meta / Google / TikTok
-              </p>
-              <section className="space-y-2">
-                <h2 className="text-base font-semibold text-ink">
-                  ขั้นตอนที่ 1: ยกเลิกการเชื่อมต่อและลบ Token ใน Autoport
-                </h2>
-                <ol className="list-decimal list-inside space-y-1.5">
-                  <li>เข้าสู่ระบบ Autoport ด้วยอีเมลของคุณ</li>
-                  <li>ที่ Node ของแพลตฟอร์มที่ต้องการลบข้อมูล กดปุ่ม &quot;ยกเลิก&quot; (ยกเลิกเชื่อมต่อ)</li>
-                  <li>ระบบจะล้าง Access Token, Refresh Token และ Page Token ที่เข้ารหัสไว้ออกจากฐานข้อมูลทันที</li>
-                  <li>
-                    หากต้องการลบไฟล์วิดีโอ ให้กดไอคอนถังขยะที่รายการวิดีโอใน Node วิดีโอ เพื่อลบทั้งไฟล์ใน
-                    Firebase Storage และข้อมูลอ้างอิงใน Firestore
-                  </li>
-                </ol>
-              </section>
-              <section className="space-y-2">
-                <h2 className="text-base font-semibold text-ink">
-                  ขั้นตอนที่ 2: เพิกถอนสิทธิ์จากฝั่งแพลตฟอร์มโดยตรง
-                </h2>
-                <ul className="list-disc list-inside space-y-1.5">
-                  <li>
-                    <strong>Facebook / Instagram:</strong> ไปที่ Settings &amp; Privacy &gt; Settings &gt;
-                    Business Integrations (หรือ Apps and Websites) แล้วเลือก Remove แอป Autoport
-                  </li>
-                  <li>
-                    <strong>YouTube / Google:</strong> ไปที่ myaccount.google.com/permissions
-                    แล้วเลือกเพิกถอนการเข้าถึงของแอปที่คุณเชื่อมต่อไว้
-                  </li>
-                  <li>
-                    <strong>TikTok:</strong> เปิดแอป TikTok &gt; Settings and privacy &gt; Security &gt;
-                    Manage app permissions แล้วกด Remove
-                  </li>
-                </ul>
-              </section>
-            </>
-          )}
+          {kind === 'privacy' && <>
+            <h1 className="text-2xl text-ink">ความเป็นส่วนตัวใน Autoport</h1>
+            <p>Autoport ใช้ Firebase Authentication สำหรับยืนยันบัญชี Google หรืออีเมลของคุณ
+              ข้อมูลบัญชีที่ใช้เข้าสู่ระบบอยู่กับผู้ให้บริการ ส่วนสถานะการเข้าใช้เว็บจำกัดอยู่ในเซสชันของแท็บนี้</p>
+            <p>เมื่อเลือกคลิปจากเครื่องหรือ Zbackup วิดีโอ ข้อความ แบบร่าง และประวัติรอบนี้จะอยู่ในหน่วยความจำของแท็บ
+              รีเฟรช ปิดแท็บ หรือออกจากระบบเพื่อล้างข้อมูลรอบนี้ ไฟล์ต้นฉบับยังอยู่ที่เดิม</p>
+            <p>เมื่อเชื่อม YouTube ระบบขอสิทธิ์อ่านข้อมูลช่องและอัปโหลดวิดีโอจาก Google
+              โดยใช้สิทธิ์ชั่วคราวในหน่วยความจำ เมื่อคุณยืนยันจึงส่งคลิป ข้อความ และการตั้งค่าตรงไป YouTube
+              รวมถึงกรณีตั้งเวลาเผยแพร่ คลิปจะถูกส่งทันทีและ YouTube เป็นผู้จัดเวลาเผยแพร่</p>
+            <p>ระบบไม่ส่งคลิปใหม่หรือสิทธิ์ YouTube ไปเก็บใน Firebase Storage หรือฐานข้อมูลงานโพสต์ของ Autoport</p>
+            <a className="underline" href="https://policies.google.com/privacy" target="_blank" rel="noreferrer">นโยบายความเป็นส่วนตัวของ Google</a>
+          </>}
+          {kind === 'terms' && <>
+            <h1 className="text-2xl text-ink">ข้อกำหนดการใช้งาน</h1>
+            <p>เผยแพร่เฉพาะเนื้อหาที่คุณมีสิทธิ์ใช้ ตรวจชื่อช่อง การมองเห็น และการระบุเนื้อหาสำหรับเด็กก่อนยืนยัน
+              การรับไฟล์สำเร็จยังต้องผ่านการประมวลผลและการตรวจสอบของแพลตฟอร์ม</p>
+            <p>Autoport ใช้ YouTube API Services เมื่อใช้บริการนี้คุณตกลงปฏิบัติตาม
+              <a className="underline" href="https://www.youtube.com/t/terms" target="_blank" rel="noreferrer">ข้อกำหนดของ YouTube</a>
+              สำหรับแพลตฟอร์มอื่นให้ยืนยันโพสต์ที่เว็บไซต์ของแพลตฟอร์มนั้น</p>
+          </>}
+          {kind === 'data-deletion' && <>
+            <h1 className="text-2xl text-ink">ล้างข้อมูลและถอนสิทธิ์</h1>
+            <p>ออกจากระบบเพื่อล้างข้อมูลการทำงานในแท็บนี้ การถอดช่องจากแท็บจะล้างสิทธิ์ที่ Autoport ถือไว้
+              หากต้องการถอนการอนุญาตจาก Google ให้ไปที่
+              <a className="underline" href="https://myaccount.google.com/connections" target="_blank" rel="noreferrer"> การเชื่อมต่อในบัญชี Google</a></p>
+            <p>จัดการหรือลบวิดีโอที่อัปโหลดแล้วใน YouTube Studio ต้นฉบับใน Zbackup และข้อมูลที่เคยบันทึกในระบบรุ่นก่อน
+              ไม่ถูกลบเมื่อปิดแท็บหรือลงชื่อออก</p>
+          </>}
         </article>
       </div>
     </div>

@@ -1,306 +1,151 @@
-import { useMemo, useState } from 'react';
-import { doc, serverTimestamp, writeBatch } from 'firebase/firestore';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import { auth, db, handleFirestoreError } from '../lib/firebase';
-import type { PlatformConnectionDoc, PlatformId } from '../types/autoport';
+import { metadata, uploadYouTube, YouTubeError, type Channel, type Upload } from '../lib/youtube';
+import type { PostJobDoc } from '../types/autoport';
+import type { ComposerSubmission } from '../hooks/useComposer';
 import { computeScheduledTimes, utcIsoToBangkokParts } from '../utils/scheduling';
 import { validateVideoForPlatform } from '../utils/validation';
-import type { ComposerSubmission } from '../hooks/useComposer';
 import { PlatformLogo } from './PlatformLogos';
-import { Flaps, PlaneIcon } from './Sky';
-
-interface PlannedJob {
-  videoId: string;
-  videoFileName: string;
-  storagePath: string;
-  videoMimeType: string;
-  videoSizeBytes: number;
-  videoDurationSec: number;
-  platform: PlatformId;
-  caption: string;
-  hashtags: string;
-  youtubeTitle: string;
-  scheduledAt: string;
-  bangkokDisplay: string;
-  errors: string[];
-  warnings: string[];
-}
 
 export function PublishConfirmModal({
-  submission,
-  activePlatforms,
-  connections,
-  uid,
-  onClose,
-  onSuccess,
+  submission, uid, channel, onUploaded, onSent, onReconnect, onSuccess, onClose,
 }: {
-  submission: ComposerSubmission | null;
-  activePlatforms: PlatformId[];
-  connections: Partial<Record<PlatformId, PlatformConnectionDoc>>;
+  channel: Channel;
+  onUploaded: (job: PostJobDoc) => void;
+  onSent: (ids: string[]) => void;
+  onReconnect: () => void;
+  submission: ComposerSubmission;
   uid: string;
   onClose: () => void;
-  onSuccess: (summaryMsg: string) => void;
+  onSuccess: (summary: string) => void;
 }) {
-  const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState('');
+  const [progress, setProgress] = useState('');
+  const [error, setError] = useState('');
+  const [reconnect, setReconnect] = useState(false);
+  const [blocked, setBlocked] = useState(false);
+  const sent = useRef(new Set<string>());
+  const current = useRef<AbortController | null>(null);
+  useEffect(() => () => current.current?.abort(), []);
+  const opts = submission.platformOptions;
+  const isNow = submission.scheduleMode === 'now';
+  const privacy = opts.youtubePrivacy || 'private';
 
-  const { plannedJobs, scheduleError } = useMemo(() => {
-    if (!submission) return { plannedJobs: [] as PlannedJob[], scheduleError: '' };
+  const plan = useMemo(() => {
     try {
-      const scheduledTimes = computeScheduledTimes(submission.videos.length, {
-        mode: submission.scheduleMode,
-        scheduledDate: submission.scheduledDate,
-        scheduledTime: submission.scheduledTime,
-        staggerInterval: submission.staggerInterval,
-        staggerUnit: submission.staggerUnit,
-        recurringSlots: submission.recurringSlots,
+      const times = computeScheduledTimes(submission.videos.length, {
+        ...submission, mode: submission.scheduleMode,
       });
-
-      const jobs: PlannedJob[] = [];
-      submission.videos.forEach((vid, idx) => {
-        const scheduledAt = scheduledTimes[idx];
-        const bkk = utcIsoToBangkokParts(scheduledAt);
-
-        activePlatforms.forEach((plat) => {
-          const content = submission.useSameCaption
-            ? submission.globalContent
-            : submission.perVideoPlatformContent[vid.id]?.[plat] || submission.globalContent;
-
-          const validation = validateVideoForPlatform(vid, plat, {
-            caption: content.caption,
-            hashtags: content.hashtags,
-            youtubeTitle: content.youtubeTitle,
-            platformOptions: submission.platformOptions,
-            connection: connections[plat],
-          });
-
-          jobs.push({
-            videoId: vid.id,
-            videoFileName: vid.fileName,
-            storagePath: vid.storagePath,
-            videoMimeType: vid.mimeType,
-            videoSizeBytes: vid.sizeBytes,
-            videoDurationSec: vid.durationSec,
-            platform: plat,
-            caption: content.caption,
-            hashtags: content.hashtags,
-            youtubeTitle: content.youtubeTitle,
-            scheduledAt,
-            bangkokDisplay: bkk.display,
-            errors: validation.errors,
-            warnings: validation.warnings,
-          });
-        });
+      const items = submission.videos.map((video, i) => {
+        const content = (!submission.useSameCaption && submission.perVideoPlatformContent[video.id]?.youtube)
+          || submission.globalContent;
+        const upload: Upload = {
+          title: content.youtubeTitle.trim(),
+          description: [content.caption.trim(), content.hashtags.trim()].filter(Boolean).join('\n\n'),
+          madeForKids: !!opts.youtubeMadeForKids, privacy,
+          publishAt: isNow ? undefined : times[i],
+        };
+        const { errors } = validateVideoForPlatform(video, 'youtube', { ...content, platformOptions: opts });
+        if (video.ownerId !== uid || !video.file) errors.push('กรุณาเลือกคลิปใหม่');
+        try { metadata(upload); } catch (e) { errors.push((e as Error).message); }
+        return { video, upload, content, errors };
       });
-
-      return { plannedJobs: jobs, scheduleError: '' };
+      return { items, error: '' };
     } catch (err) {
-      return {
-        plannedJobs: [] as PlannedJob[],
-        scheduleError: err instanceof Error ? err.message : 'ไม่สามารถคำนวณเวลาโพสต์ได้',
-      };
+      return { items: [], error: (err as Error).message };
     }
-  }, [submission, activePlatforms, connections]);
+  }, [submission, uid, isNow, opts, privacy]);
 
-  if (!submission) return null;
-
-  const hasValidationErrors = Boolean(scheduleError) || plannedJobs.some((j) => j.errors.length > 0);
-
+  const invalid = !plan.items.length || plan.items.some(item => item.errors.length);
   const handleConfirm = async () => {
-    if (hasValidationErrors || plannedJobs.length === 0) return;
-    setSubmitting(true);
-    setSubmitError('');
-
-    const batchId = `batch_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    if (current.current || blocked || reconnect || invalid) return;
+    const controller = current.current = new AbortController();
+    const signal = controller.signal;
+    const batchId = crypto.randomUUID();
+    setError('');
+    const preventClose = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = true; };
+    window.addEventListener('beforeunload', preventClose);
     try {
-      const batch = writeBatch(db);
-      for (let i = 0; i < plannedJobs.length; i += 1) {
-        const j = plannedJobs[i];
-        const jobId = `job_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 7)}`;
-        batch.set(doc(db, 'post_jobs', jobId), {
-          ownerId: uid,
-          batchId,
-          videoId: j.videoId,
-          videoFileName: j.videoFileName,
-          storagePath: j.storagePath,
-          videoMimeType: j.videoMimeType,
-          videoSizeBytes: j.videoSizeBytes,
-          videoDurationSec: j.videoDurationSec,
-          platform: j.platform,
-          caption: j.caption,
-          hashtags: j.hashtags,
-          youtubeTitle: j.youtubeTitle,
-          platformOptions: submission.platformOptions,
-          scheduleMode: submission.scheduleMode,
-          scheduledAt: j.scheduledAt,
-          status: 'scheduled',
-          attempts: 0,
-          lockExpiresAt: '',
-          lockOwner: '',
-          uncertainPublish: false,
-          platformContainerId: '',
-          publishedId: '',
-          publishedUrl: '',
-          errorMessage: '',
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
+      for (const { video, upload, content } of plan.items) {
+        if (sent.current.has(video.id)) continue;
+        signal.throwIfAborted();
+        const report = (pct: number) => setProgress('ส่งคลิป ' + (sent.current.size + 1) + '/' + plan.items.length + ' · ' + pct + '%');
+        report(0);
+        const result = await uploadYouTube(channel, video.file!, upload, signal, report);
+        sent.current.add(video.id);
+        onSent([video.id]);
+        onUploaded({
+          ...content, id: result.id, ownerId: uid, batchId, platformOptions: opts,
+          videoId: video.id, videoFileName: video.fileName, videoMimeType: video.mimeType,
+          videoSizeBytes: video.sizeBytes, videoDurationSec: video.durationSec, storagePath: '', platform: 'youtube',
+          scheduleMode: submission.scheduleMode, scheduledAt: result.publishAt || new Date().toISOString(),
+          status: result.publishAt ? 'scheduled' : 'published', attempts: 1,
+          lockExpiresAt: '', lockOwner: '', uncertainPublish: false, platformContainerId: '',
+          publishedId: result.id, publishedUrl: 'https://youtu.be/' + result.id, errorMessage: '',
         });
-      }
-
-      try {
-        await batch.commit();
-      } catch (fsErr) {
-        handleFirestoreError(fsErr, 'create', 'post_jobs');
-      }
-
-      // If "โพสต์เลย", dispatch immediately via authenticated endpoint using the same transactional queue
-      if (submission.scheduleMode === 'now' && auth.currentUser) {
-        const idToken = await auth.currentUser.getIdToken();
-        const dispatchRes = await fetch('/api/jobs/dispatch-now', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${idToken}`,
-          },
-        });
-        if (!dispatchRes.ok) {
-          const dJson = (await dispatchRes.json().catch(() => ({}))) as { error?: string };
-          onSuccess(
-            `เพิ่ม ${plannedJobs.length} งานลงคิวแล้ว (การส่งทันทีแจ้งเตือน: ${dJson.error || 'รอคิวเซิร์ฟเวอร์ทำงาน'})`,
-          );
-          return;
+        if ((!isNow && !result.publishAt) || result.privacy !== (isNow ? privacy : 'private')) {
+          throw new YouTubeError('YouTube รับคลิปแล้ว โปรดตรวจเวลาและการมองเห็นใน Studio ก่อนส่งคลิปอื่น', false, true);
         }
       }
-
-      onSuccess(
-        submission.scheduleMode === 'now'
-          ? `ส่งคำสั่งโพสต์ ${plannedJobs.length} รายการเข้าสู่ระบบเรียบร้อยแล้ว`
-          : `ตั้งเวลาโพสต์ล่วงหน้า ${plannedJobs.length} รายการเรียบร้อยแล้ว`,
-      );
+      onSuccess('YouTube รับแล้ว ' + sent.current.size + ' คลิป');
     } catch (err) {
-      setSubmitError('ส่งเข้าคิวไม่สำเร็จ เช็กอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง');
+      if (err instanceof YouTubeError) {
+        setError(err.message);
+        setReconnect(err.reconnect);
+        setBlocked(err.uncertain);
+      } else {
+        setBlocked(true);
+        setError('การส่งหยุดลง ตรวจ YouTube Studio ก่อนส่งซ้ำ');
+      }
     } finally {
-      setSubmitting(false);
+      window.removeEventListener('beforeunload', preventClose);
+      current.current = null;
+      setProgress('');
     }
   };
 
-  const isNow = submission.scheduleMode === 'now';
-  const submitLabel = submitting
-    ? 'กำลังส่งเข้าคิว...'
-    : hasValidationErrors
-      ? 'ยังมีจุดที่ต้องแก้'
-      : `${isNow ? 'ยืนยัน โพสต์เลย' : 'ยืนยันตั้งเวลา'} ${plannedJobs.length} โพสต์`;
-
   return (
-    <div
-      className="backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label="ตรวจก่อนโพสต์"
-    >
-      <div className="rise w-full max-w-xl bg-mist rounded-t-[28px] sm:rounded-[28px] overflow-hidden flex flex-col max-h-[92dvh]">
-        <div className="p-5 pb-3 flex items-center justify-between gap-4">
+    <div className="backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3"
+      role="dialog" aria-modal="true" aria-label="ตรวจก่อนโพสต์">
+      <div className="rise w-full max-w-xl bg-mist rounded-[28px] overflow-hidden flex flex-col max-h-[92dvh]">
+        <header className="p-5 flex items-center justify-between gap-4">
           <h2 className="text-2xl">ตรวจก่อนโพสต์</h2>
-          <button type="button" onClick={onClose} aria-label="ปิด" className="icon-btn bg-white">
-            <X className="w-5 h-5" />
-          </button>
+          <button disabled={!!progress} onClick={onClose} aria-label="ปิด" className="icon-btn bg-white"><X /></button>
+        </header>
+        <div className="px-5 pb-5 overflow-y-auto space-y-3">
+          <section className="rounded-2xl p-4 bg-white space-y-1">
+            <p className="font-semibold flex items-center gap-2"><PlatformLogo platform="youtube" className="w-6 h-6" />{channel.name}</p>
+            <p className="text-muted text-sm break-all">{channel.id}</p>
+            <p className="font-semibold">{!isNow ? 'ส่วนตัวจนถึงเวลาที่ตั้ง แล้วเผยแพร่สาธารณะ' :
+              ({ public: 'สาธารณะ', unlisted: 'ไม่เป็นสาธารณะ', private: 'ส่วนตัว' })[privacy]}</p>
+            <p className="text-sm">{opts.youtubeMadeForKids ? 'ทำมาเพื่อเด็ก' : 'ไม่ได้ทำมาเพื่อเด็ก'} · ไม่แจ้งเตือนผู้ติดตาม</p>
+            <p className="text-muted text-sm">ส่งจากแท็บนี้ไป YouTube ทันที กรุณาเปิดแท็บไว้จนส่งครบ</p>
+          </section>
+          {plan.items.map(({ video, upload, errors }) => (
+            <article key={video.id} className="p-4 bg-white rounded-2xl flex gap-3">
+              <video src={video.previewUrl} muted playsInline controls preload="metadata" className="w-28 h-36 rounded-xl bg-ink" />
+              <div className="min-w-0 break-words">
+                <h3>{upload.title}</h3>
+                <p className="text-sm text-muted">{video.fileName}</p>
+                <p className="whitespace-pre-wrap">{upload.description}</p>
+                <p className="text-sm font-semibold">{sent.current.has(video.id) ? 'รับแล้ว' :
+                  upload.publishAt ? utcIsoToBangkokParts(upload.publishAt).display : 'ตอนนี้เลย'}</p>
+                {errors.map(msg => <p key={msg} className="text-coral">{msg}</p>)}
+              </div>
+            </article>
+          ))}
         </div>
-
-        <div className="px-5 pb-5 overflow-y-auto space-y-4">
-          {scheduleError && (
-            <p role="alert" className="note note-bad">
-              {scheduleError}
-            </p>
-          )}
-
-          {submission.videos.map((vid, vi) => {
-            const mine = plannedJobs.filter((j) => j.videoId === vid.id);
-            if (mine.length === 0) return null;
-            const [date, time] = mine[0].bangkokDisplay.split(' · ');
-            const errors = [...new Set(mine.flatMap((j) => j.errors))];
-            const warnings = [...new Set(mine.flatMap((j) => j.warnings))];
-            return (
-              <article
-                key={vid.id}
-                className="pop bg-white rounded-3xl shadow-[0_10px_24px_-16px_rgb(20_24_58_/_0.6)]"
-                style={{ animationDelay: `${Math.min(vi, 6) * 70}ms` }}
-              >
-                <div className="flex gap-4 p-4">
-                  <video
-                    src={vid.previewUrl}
-                    muted
-                    playsInline
-                    preload="metadata"
-                    className="w-20 h-28 rounded-2xl object-cover bg-ink shrink-0"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <p className="font-semibold truncate">{vid.fileName}</p>
-                    <p className="text-sm text-muted line-clamp-2">{mine[0].caption || 'ไม่มีแคปชั่น'}</p>
-                    <div className="mt-2">
-                      {isNow ? (
-                        <p className="font-display text-2xl">ตอนนี้เลย</p>
-                      ) : (
-                        <>
-                          <p className="text-sm text-muted mb-1">{date}</p>
-                          <Flaps text={time.replace(' น.', '')} />
-                        </>
-                      )}
-                    </div>
-                  </div>
-                </div>
-                <div className="perf" />
-                <div className="p-4 flex items-center gap-2">
-                  {mine.map((j) => (
-                    <PlatformLogo
-                      key={j.platform}
-                      platform={j.platform}
-                      className={`w-9 h-9 ${j.errors.length ? 'opacity-35' : ''}`}
-                    />
-                  ))}
-                  <span
-                    className={`ml-auto font-semibold ${errors.length ? 'text-coral' : 'text-mint'}`}
-                  >
-                    {errors.length ? `ต้องแก้ ${errors.length} จุด` : 'พร้อมโพสต์'}
-                  </span>
-                </div>
-                {(errors.length > 0 || warnings.length > 0) && (
-                  <div className="px-4 pb-4 space-y-2">
-                    {errors.map((e) => (
-                      <p key={e} className="note note-bad break-words">
-                        {e}
-                      </p>
-                    ))}
-                    {warnings.map((w) => (
-                      <p key={w} className="note note-warn break-words">
-                        {w}
-                      </p>
-                    ))}
-                  </div>
-                )}
-              </article>
-            );
-          })}
-
-          {submitError && (
-            <p role="alert" className="note note-bad break-words">
-              {submitError}
-            </p>
-          )}
-        </div>
-
-        <div className="p-4 pb-5 bg-white flex gap-3">
-          <button type="button" onClick={onClose} disabled={submitting} className="btn btn-soft !min-h-14">
-            แก้ไข
+        {(error || plan.error) && <p role="alert" className="note note-bad mx-5 mb-3">{error || plan.error}
+          {' '}<a className="underline" href="https://studio.youtube.com/" target="_blank" rel="noreferrer">เปิด Studio</a></p>}
+        <footer className="p-4 bg-white flex gap-3">
+          <button className="btn btn-soft" onClick={() => progress ? current.current?.abort() : onClose}>
+            {progress ? 'หยุดส่ง' : 'กลับไปแก้ไข'}
           </button>
-          <button
-            type="button"
-            disabled={submitting || hasValidationErrors || plannedJobs.length === 0}
-            onClick={handleConfirm}
-            className="btn btn-go flex-1 !min-h-14 sm:!text-lg"
-          >
-            <PlaneIcon className="w-6 h-6 -rotate-45" />
-            {submitLabel}
-          </button>
-        </div>
+          {reconnect ? <button className="btn btn-ink flex-1" onClick={onReconnect}>เชื่อมใหม่</button> :
+            <button className="btn btn-go flex-1" disabled={!!progress || invalid || blocked} onClick={handleConfirm}>
+              {progress || (blocked ? 'หยุดส่งแล้ว' : invalid ? 'ตรวจข้อมูลก่อน' :
+                (isNow ? 'ยืนยันโพสต์ ' : 'ยืนยันตั้งเวลา ') + (plan.items.length - sent.current.size) + ' คลิป')}
+            </button>}
+        </footer>
       </div>
     </div>
   );

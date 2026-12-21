@@ -59,7 +59,7 @@ export function AuthShowcase({
               ลงจอดทุกช่อง
             </p>
             <p className="hidden lg:block mt-4 text-xl max-w-[44ch] leading-relaxed">
-              ลากเส้น เลือกเวลา ที่เหลือ Autoport บินไปส่งให้
+              เลือกคลิป เชื่อมช่อง แล้วส่งตรงไป YouTube จากแท็บนี้
             </p>
           </div>
 

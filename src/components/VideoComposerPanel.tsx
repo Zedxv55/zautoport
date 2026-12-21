@@ -153,6 +153,9 @@ function ClipStep({ c }: { c: Composer }) {
         )
       )}
 
+      <p className="text-sm text-muted leading-relaxed">
+        คลิปอยู่ในแท็บนี้จนกว่าจะปิดหรือรีเฟรช ส่งตรงไป YouTube เมื่อคุณยืนยัน
+      </p>
       {c.uploadError && (
         <p role="alert" className="note note-bad">
           {c.uploadError}
@@ -231,7 +234,7 @@ function ClipStep({ c }: { c: Composer }) {
 
       {library.length > 0 && (
         <div className="space-y-2">
-          <h3 className="text-[15px]">คลังคลิปของคุณ</h3>
+          <h3 className="text-[15px]">คลิปในแท็บนี้</h3>
           <div className="grid grid-cols-4 gap-2">
             {library.map((v) => (
               <div key={v.id} className="relative group">
@@ -247,7 +250,7 @@ function ClipStep({ c }: { c: Composer }) {
                 <button
                   type="button"
                   onClick={() => void c.removeVideo(v)}
-                  aria-label={`ลบ ${v.fileName} ถาวร`}
+                  aria-label={`ลบ ${v.fileName} ออกจากแท็บนี้`}
                   className="absolute top-1 right-1 w-8 h-8 rounded-full bg-white text-coral grid place-items-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 transition-opacity"
                 >
                   <Trash2 className="w-4 h-4" />
@@ -333,9 +336,16 @@ function CaptionStep({ c }: { c: Composer }) {
 
       {showTitle && (
         <div>
-          <label htmlFor="yt-title" className="field-label">
-            ชื่อคลิปบน YouTube
-          </label>
+          <div className="flex items-center justify-between gap-1">
+            <label htmlFor="yt-title" className="field-label">ชื่อคลิปบน YouTube</label>
+            {currentId && (separate || c.selected.length === 1) && (
+              <button type="button" className="text-sm font-semibold underline"
+                onClick={() => {
+                  const name = c.selected.find(v => v.id === currentId)?.fileName || '';
+                  patch({ youtubeTitle: name.replace(/\.[^.]+$/, '').replace(/[<>]/g, '').slice(0, 100) });
+                }}>ใช้ชื่อไฟล์</button>
+            )}
+          </div>
           <input
             id="yt-title"
             type="text"
@@ -685,7 +695,7 @@ function OptionsStep({ c, onRefreshTikTok }: { c: Composer; onRefreshTikTok: () 
           </h3>
           <Segments
             label="ใครเห็นคลิปบน YouTube"
-            value={(o.youtubePrivacy || 'public') as YouTubePrivacy}
+            value={(o.youtubePrivacy || 'private') as YouTubePrivacy}
             onChange={(v) => c.patchOptions({ youtubePrivacy: v })}
             items={[
               ['public', 'สาธารณะ'],
@@ -693,6 +703,9 @@ function OptionsStep({ c, onRefreshTikTok }: { c: Composer; onRefreshTikTok: () 
               ['private', 'ส่วนตัว'],
             ]}
           />
+          {c.scheduleMode !== 'now' && (
+            <p className="note note-warn">ตั้งเวลาต้องเลือกสาธารณะ YouTube จะเก็บเป็นส่วนตัวจนถึงเวลาเผยแพร่</p>
+          )}
           <Tick
             checked={Boolean(o.youtubeMadeForKids)}
             onChange={(v) => c.patchOptions({ youtubeMadeForKids: v })}

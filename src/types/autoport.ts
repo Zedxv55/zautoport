@@ -37,6 +37,8 @@ export interface WorkspaceDoc {
 }
 
 export interface VideoAssetDoc {
+  /** Held in this tab only. */
+  file?: File;
   id: string;
   ownerId: string;
   fileName: string;

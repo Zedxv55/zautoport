@@ -1,14 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { deleteDoc, doc, serverTimestamp, setDoc } from 'firebase/firestore';
-import {
-  deleteObject,
-  getDownloadURL,
-  ref,
-  uploadBytesResumable,
-  type UploadTask,
-} from 'firebase/storage';
 import { useZbackup } from './useZbackup';
-import { db, storage } from '../lib/firebase';
 import type {
   IntervalUnit,
   PerVideoPlatformContent,
@@ -96,7 +87,7 @@ export function useComposer({
 
   // TikTok: ห้ามมีค่าเริ่มต้นของความเป็นส่วนตัว
   const [options, setOptions] = useState<PlatformOptions>({
-    youtubePrivacy: 'public',
+    youtubePrivacy: 'private',
     youtubeMadeForKids: false,
     tiktokPrivacyLevel: '',
     tiktokAllowComment: true,
@@ -117,11 +108,16 @@ export function useComposer({
 
   const videosRef = useRef(videos);
   videosRef.current = videos;
-  const tasksRef = useRef(new Map<string, UploadTask>());
-
+  const localUrls = useRef(new Set<string>());
+  const lifetime = useRef(new AbortController());
   useEffect(() => {
-    const tasks = tasksRef.current;
-    return () => tasks.forEach((t) => t.cancel());
+    const urls = localUrls.current;
+    const controller = lifetime.current = new AbortController();
+    return () => {
+      controller.abort();
+      urls.forEach(url => URL.revokeObjectURL(url));
+      urls.clear();
+    };
   }, []);
 
   const selected = useMemo(
@@ -170,86 +166,23 @@ export function useComposer({
         setUploadError(`ใช้ไฟล์ ${file.name} ไม่ได้ รองรับเฉพาะ MP4, MOV, WebM และ AVI`);
         continue;
       }
-      if (file.size > MAX_BYTES) {
-        setUploadError(`ไฟล์ ${file.name} ใหญ่เกิน 4 GB`);
+      if (!file.size || file.size > MAX_BYTES) {
+        setUploadError(`ไฟล์ ${file.name} ต้องไม่ว่างและมีขนาดไม่เกิน 4 GB`);
         continue;
       }
       const videoId = `vid_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-      const storagePath = `users/${uid}/videos/${videoId}/${safeName}`;
       const meta = await readVideoFileMetadata(file);
+      if (lifetime.current.signal.aborted) return;
       importing?.signal.throwIfAborted();
+      const previewUrl = URL.createObjectURL(file);
+      localUrls.current.add(previewUrl);
       const entry: VideoAssetDoc = {
-        id: videoId,
-        ownerId: uid,
-        fileName: file.name,
-        storagePath,
-        mimeType: file.type as VideoAssetDoc['mimeType'],
-        sizeBytes: file.size,
-        ...meta,
-        sortOrder: Math.min(1000, baseOrder + i),
-        status: 'ready',
-        previewUrl: URL.createObjectURL(file),
-        uploadProgress: 0,
+        id: videoId, ownerId: uid, fileName: file.name, file, previewUrl,
+        storagePath: '', sizeBytes: file.size, mimeType: file.type as VideoAssetDoc['mimeType'],
+        ...meta, sortOrder: baseOrder + i, status: 'ready', uploadProgress: 100,
       };
-      setVideos((prev) => [...prev, entry]);
-      setSelectedIds((ids) => (batch ? [...ids, videoId] : [videoId]));
-
-      const drop = (msg: string) => {
-        URL.revokeObjectURL(entry.previewUrl!);
-        setUploadError(msg);
-        setVideos((prev) => prev.filter((v) => v.id !== videoId));
-        setSelectedIds((ids) => ids.filter((x) => x !== videoId));
-      };
-      const task = uploadBytesResumable(ref(storage, storagePath), file, {
-        contentType: file.type,
-      });
-      tasksRef.current.set(videoId, task);
-      task.on(
-        'state_changed',
-        (s) => {
-          // ค้างไว้ที่ 99 จนกว่าจะบันทึกลงฐานข้อมูลเสร็จ
-          const pct = Math.min(99, Math.round((s.bytesTransferred / s.totalBytes) * 100));
-          setVideos((prev) =>
-            prev.map((v) => (v.id === videoId ? { ...v, uploadProgress: pct } : v)),
-          );
-        },
-        (err) => {
-          tasksRef.current.delete(videoId);
-          if (err.code === 'storage/canceled') URL.revokeObjectURL(entry.previewUrl!);
-          else {
-            drop(`อัปโหลด ${file.name} ไม่สำเร็จ: ${err.message}`);
-          }
-        },
-        async () => {
-          tasksRef.current.delete(videoId);
-          try {
-            const url = await getDownloadURL(task.snapshot.ref);
-            await setDoc(doc(db, 'videos', videoId), {
-              ownerId: uid,
-              fileName: file.name.slice(0, 255),
-              storagePath,
-              mimeType: entry.mimeType,
-              sizeBytes: file.size,
-              ...meta,
-              sortOrder: entry.sortOrder,
-              status: 'ready',
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-            URL.revokeObjectURL(entry.previewUrl!);
-            setVideos((prev) =>
-              prev.map((v) =>
-                v.id === videoId ? { ...v, uploadProgress: 100, previewUrl: url } : v,
-              ),
-            );
-          } catch (err) {
-            drop(
-              `บันทึก ${file.name} ไม่สำเร็จ: ${err instanceof Error ? err.message : 'ลองใหม่อีกครั้ง'}`,
-            );
-          }
-        },
-      );
+      setVideos(prev => [...prev, entry]);
+      setSelectedIds(ids => batch ? [...ids, videoId] : [videoId]);
     }
   };
 
@@ -260,27 +193,11 @@ export function useComposer({
 
   const removeVideo = async (video: VideoAssetDoc) => {
     setUploadError('');
-    const waiting = jobs.some(
-      (j) => j.videoId === video.id && (j.status === 'scheduled' || j.status === 'processing'),
-    );
-    if (waiting) {
-      setUploadError(`ลบ ${video.fileName} ไม่ได้ เพราะยังมีคิวรอโพสต์อยู่ ยกเลิกคิวก่อน`);
-      return;
+    if (video.previewUrl && localUrls.current.delete(video.previewUrl)) {
+      URL.revokeObjectURL(video.previewUrl);
     }
-    const task = tasksRef.current.get(video.id);
-    setSelectedIds((ids) => ids.filter((x) => x !== video.id));
-    setVideos((prev) => prev.filter((v) => v.id !== video.id));
-    if (task) {
-      task.cancel();
-      return;
-    }
-    try {
-      await deleteDoc(doc(db, 'videos', video.id));
-      await deleteObject(ref(storage, video.storagePath)).catch(() => {});
-    } catch {
-      setVideos((prev) => (prev.some((v) => v.id === video.id) ? prev : [...prev, video]));
-      setUploadError(`ลบ ${video.fileName} ไม่สำเร็จ ลองใหม่อีกครั้ง`);
-    }
+    setSelectedIds(ids => ids.filter(id => id !== video.id));
+    setVideos(prev => prev.filter(v => v.id !== video.id));
   };
 
   const getContent = (vidId: string, plat: PlatformId): PerVideoPlatformContent =>
@@ -340,6 +257,8 @@ export function useComposer({
     }
   })();
 
+  const needsPublicSchedule = activePlatforms.includes('youtube') &&
+    scheduleMode !== 'now' && options.youtubePrivacy !== 'public';
   const missingTitle =
     activePlatforms.includes('youtube') &&
     (selected.length ? selected.map((v) => v.id) : ['']).some(
@@ -362,11 +281,12 @@ export function useComposer({
       : isUploading
         ? { step: 'clip', text: 'กำลังอัปโหลดคลิป' }
         : activePlatforms.length === 0
-          ? { step: 'platform', text: 'เลือกปลายทางก่อน' }
+          ? { step: 'platform', text: connections.youtube ? 'เลือกช่อง YouTube' : 'เชื่อม YouTube' }
           : missingTitle
             ? { step: 'caption', text: 'ใส่ชื่อคลิป YouTube' }
             : plan.error || isPast
               ? { step: 'time', text: isPast ? 'เวลานี้ผ่านไปแล้ว' : 'ตั้งเวลาโพสต์' }
+              : needsPublicSchedule ? { step: 'options', text: 'ตั้งค่าเผยแพร่ตามเวลา' }
               : missingTikTok
                 ? { step: 'options', text: 'ตั้งค่า TikTok ให้ครบ' }
                 : null;
@@ -398,6 +318,8 @@ export function useComposer({
 
   const resetAfterPublish = () => {
     setSelectedIds([]);
+    patchOptions({ youtubePrivacy: 'private', youtubeMadeForKids: false });
+    setScheduleMode('now');
     setGlobalContent(EMPTY_CONTENT);
     setPerContent({});
     setStep('clip');
@@ -445,6 +367,7 @@ export function useComposer({
     missingTikTok,
     next,
     buildSubmission,
+    clearSent: (ids: string[]) => setSelectedIds(prev => prev.filter(id => !ids.includes(id))),
     resetAfterPublish,
   };
 }

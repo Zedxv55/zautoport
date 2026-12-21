@@ -14,7 +14,8 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { X } from 'lucide-react';
-import { auth } from '../lib/firebase';
+import { authorizeChannel, prepareGoogle } from '../lib/youtubeAuth';
+import { type Channel, YouTubeError } from '../lib/youtube';
 import {
   PLATFORM_LABELS,
   PLATFORM_ORDER,
@@ -122,7 +123,7 @@ export function NodeWorkspace({
   uid,
   workspace,
   onSaveWorkspace,
-  connections,
+  onUploaded,
   videos,
   setVideos,
   jobs,
@@ -132,7 +133,7 @@ export function NodeWorkspace({
   uid: string;
   workspace: WorkspaceDoc;
   onSaveWorkspace: (patch: Partial<WorkspaceDoc>) => void;
-  connections: Partial<Record<PlatformId, PlatformConnectionDoc>>;
+  onUploaded: (job: PostJobDoc) => void;
   videos: VideoAssetDoc[];
   setVideos: React.Dispatch<React.SetStateAction<VideoAssetDoc[]>>;
   jobs: PostJobDoc[];
@@ -151,6 +152,22 @@ export function NodeWorkspace({
   const isDesktop = useIsDesktop();
   const now = useNow();
 
+  const [channel, setChannel] = useState<Channel | null>(null);
+  const [connectError, setConnectError] = useState('');
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => {
+    prepareGoogle();
+    return () => request.current?.abort();
+  }, []);
+  const connections = useMemo<Partial<Record<PlatformId, PlatformConnectionDoc>>>(() => (
+    channel ? { youtube: {
+      ownerId: uid, platform: 'youtube', status: 'connected', hasCredentials: true,
+      accountId: channel.id, accountName: channel.name, accountAvatar: channel.avatar,
+      maskedClientId: '', pages: [], selectedPageId: '', creatorInfo: {},
+      tokenExpiresAt: new Date(channel.expires).toISOString(), lastError: '',
+    }} : {}
+  ), [channel, uid]);
+
   const composer = useComposer({
     uid,
     videos,
@@ -161,180 +178,54 @@ export function NodeWorkspace({
     recurringSlots,
   });
 
-  const popupRef = useRef<Window | null>(null);
-  const pollTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    setPositions(workspace.nodePositions);
-    setActivePlatforms(workspace.activePlatforms);
-    setRecurringSlots(workspace.recurringSlots);
-  }, [workspace]);
-
-  const stopPolling = () => {
-    if (pollTimerRef.current !== null) {
-      window.clearInterval(pollTimerRef.current);
-      pollTimerRef.current = null;
+  const handleConnect = async (platform: PlatformId) => {
+    if (platform !== 'youtube') return setSettingsPlatform(platform);
+    if (connectingPlatform) return;
+    request.current?.abort();
+    setChannel(null);
+    setActivePlatforms([]);
+    onSaveWorkspace({ activePlatforms: [] });
+    const controller = request.current = new AbortController();
+    setConnectingPlatform(platform);
+    setConnectError('');
+    try {
+      const next = await authorizeChannel(controller.signal);
+      if (controller.signal.aborted) return;
+      setChannel(next);
+      setActivePlatforms(['youtube']);
+      onSaveWorkspace({ activePlatforms: ['youtube'] });
+      setSettingsPlatform(null);
+      onNotify({ type: 'success', text: 'เชื่อมช่อง ' + next.name + ' ในแท็บนี้แล้ว' });
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      const text = err instanceof YouTubeError ? err.message : 'เชื่อม YouTube ไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วลองใหม่';
+      setConnectError(text);
+      setSettingsPlatform('youtube');
+    } finally {
+      if (!controller.signal.aborted) setConnectingPlatform(null);
     }
   };
 
+  const disconnect = () => {
+    request.current?.abort();
+    setChannel(null);
+    setConnectingPlatform(null);
+    setConnectError('');
+    setActivePlatforms([]);
+    onSaveWorkspace({ activePlatforms: [] });
+    setSettingsPlatform(null);
+  };
   useEffect(() => {
-    const handleMessage = (event: MessageEvent) => {
-      if (event.origin !== window.location.origin) return;
-      if (!popupRef.current || event.source !== popupRef.current) return;
-
-      if (event.data?.type === 'OAUTH_AUTH_SUCCESS') {
-        stopPolling();
-        popupRef.current = null;
-        setConnectingPlatform(null);
-        const plat = event.data.platform as PlatformId;
-        onNotify({
-          type: 'success',
-          text: `เชื่อมต่อบัญชี ${PLATFORM_LABELS[plat] || plat} เรียบร้อยแล้ว`,
-        });
-      } else if (event.data?.type === 'OAUTH_AUTH_ERROR') {
-        stopPolling();
-        popupRef.current = null;
-        setConnectingPlatform(null);
-        onNotify({
-          type: 'error',
-          text: event.data.error || 'เชื่อมต่อบัญชีไม่สำเร็จ',
-        });
+    if (!channel) return;
+    const timer = setTimeout(() => {
+      if (!pendingSubmission) {
+        disconnect();
+        setConnectError('สิทธิ์หมดอายุ กรุณาเชื่อมช่องอีกครั้ง');
+        setSettingsPlatform('youtube');
       }
-    };
-
-    window.addEventListener('message', handleMessage);
-    return () => {
-      window.removeEventListener('message', handleMessage);
-      stopPolling();
-    };
-  }, [onNotify]);
-
-  const handleConnect = useCallback(
-    async (platform: PlatformId) => {
-      const user = auth.currentUser;
-      if (!user) return;
-      setConnectingPlatform(platform);
-      try {
-        const idToken = await user.getIdToken();
-        const res = await fetch(`/api/platforms/${platform}/auth-url`, {
-          headers: { Authorization: `Bearer ${idToken}` },
-          credentials: 'include',
-        });
-        const json = (await res.json()) as { url?: string; error?: string };
-        if (!res.ok || !json.url) {
-          throw new Error(json.error || 'ไม่สามารถสร้างลิงก์เชื่อมต่อ OAuth ได้');
-        }
-
-        const popup = window.open(json.url, `autoport_oauth_${platform}`, 'width=600,height=720');
-        if (!popup) {
-          setConnectingPlatform(null);
-          onNotify({
-            type: 'error',
-            text: 'เบราว์เซอร์บล็อกหน้าต่างป๊อปอัป กรุณาอนุญาตป๊อปอัปสำหรับเว็บไซต์นี้แล้วลองอีกครั้ง',
-          });
-          return;
-        }
-
-        popupRef.current = popup;
-        stopPolling();
-        pollTimerRef.current = window.setInterval(() => {
-          if (!popup.closed) return;
-          stopPolling();
-          popupRef.current = null;
-          setConnectingPlatform(null);
-        }, 500);
-      } catch (err) {
-        setConnectingPlatform(null);
-        onNotify({
-          type: 'error',
-          text: err instanceof Error ? err.message : 'เกิดข้อผิดพลาดระหว่างเชื่อมต่อ',
-        });
-      }
-    },
-    [onNotify],
-  );
-
-  const handleDisconnect = useCallback(
-    async (platform: PlatformId) => {
-      const user = auth.currentUser;
-      if (!user) return;
-      try {
-        const idToken = await user.getIdToken();
-        const res = await fetch(`/api/platforms/${platform}/disconnect`, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${idToken}` },
-        });
-        const json = (await res.json()) as { ok?: boolean; error?: string };
-        if (!res.ok || !json.ok) {
-          throw new Error(json.error || 'ยกเลิกการเชื่อมต่อไม่สำเร็จ');
-        }
-        setActivePlatforms((prev) => {
-          const next = prev.filter((p) => p !== platform);
-          onSaveWorkspace({ activePlatforms: next });
-          return next;
-        });
-        onNotify({
-          type: 'info',
-          text: `ยกเลิกการเชื่อมต่อ ${PLATFORM_LABELS[platform]} แล้ว`,
-        });
-      } catch (err) {
-        onNotify({
-          type: 'error',
-          text: err instanceof Error ? err.message : 'เกิดข้อผิดพลาด',
-        });
-      }
-    },
-    [onNotify, onSaveWorkspace],
-  );
-
-  const handleSelectFacebookPage = useCallback(
-    async (pageId: string) => {
-      const user = auth.currentUser;
-      if (!user) return;
-      try {
-        const idToken = await user.getIdToken();
-        const res = await fetch('/api/platforms/facebook/select-page', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${idToken}`,
-          },
-          body: JSON.stringify({ pageId }),
-        });
-        if (!res.ok) {
-          const j = (await res.json().catch(() => ({}))) as { error?: string };
-          throw new Error(j.error || 'เลือกเพจไม่สำเร็จ');
-        }
-      } catch (err) {
-        onNotify({
-          type: 'error',
-          text: err instanceof Error ? err.message : 'เกิดข้อผิดพลาดในการเลือกเพจ',
-        });
-      }
-    },
-    [onNotify],
-  );
-
-  const handleRefreshTikTokCreatorInfo = useCallback(async () => {
-    const user = auth.currentUser;
-    if (!user) return;
-    try {
-      const idToken = await user.getIdToken();
-      const res = await fetch('/api/platforms/tiktok/creator-info', {
-        headers: { Authorization: `Bearer ${idToken}` },
-      });
-      const json = (await res.json()) as { error?: string };
-      if (!res.ok) {
-        throw new Error(json.error || 'อัปเดตข้อมูลบัญชี TikTok ไม่สำเร็จ');
-      }
-      onNotify({ type: 'success', text: 'อัปเดตสิทธิ์และข้อกำหนด TikTok ล่าสุดแล้ว' });
-    } catch (err) {
-      onNotify({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'ไม่สามารถดึง creator_info จาก TikTok ได้',
-      });
-    }
-  }, [onNotify]);
+    }, Math.max(0, channel.expires - Date.now()));
+    return () => clearTimeout(timer);
+  }, [channel, pendingSubmission]);
 
   const handleChangeRecurringSlots = useCallback(
     (nextSlots: WorkspaceDoc['recurringSlots']) => {
@@ -347,9 +238,7 @@ export function NodeWorkspace({
   const handleTogglePlatform = (platform: PlatformId) => {
     const conn = connections[platform];
     if (conn?.status !== 'connected') {
-      // ยังไม่ได้เชื่อม: พาไปเชื่อมเลย
-      if (conn?.hasCredentials) void handleConnect(platform);
-      else setSettingsPlatform(platform);
+      void handleConnect(platform);
       return;
     }
     const next = activePlatforms.includes(platform)
@@ -366,7 +255,8 @@ export function NodeWorkspace({
       return;
     }
     if (next.step === 'platform') {
-      onNotify({ type: 'info', text: 'เปิดสวิตช์ปลายทาง หรือลากเส้นจากคลิปไปหาแพลตฟอร์มที่อยากโพสต์' });
+      if (!channel) void handleConnect('youtube');
+      else handleTogglePlatform('youtube');
       return;
     }
     composer.setStep(next.step);
@@ -405,7 +295,7 @@ export function NodeWorkspace({
     onConnect: handleConnect,
     onToggle: handleTogglePlatform,
     onOpenSettings: setSettingsPlatform,
-    onSelectFacebookPage: handleSelectFacebookPage,
+    onSelectFacebookPage: () => {},
   });
 
   const flowNodes: AnyFlowNode[] = [
@@ -520,7 +410,7 @@ export function NodeWorkspace({
     <VideoComposerPanel
       c={composer}
       onChangeRecurringSlots={handleChangeRecurringSlots}
-      onRefreshTikTokCreatorInfo={handleRefreshTikTokCreatorInfo}
+      onRefreshTikTokCreatorInfo={() => setSettingsPlatform('tiktok')}
     />
   );
 
@@ -592,26 +482,27 @@ export function NodeWorkspace({
         />
       )}
 
-      {/* Platform API Settings Drawer */}
-      <PlatformSettingsDrawer
-        platform={settingsPlatform}
-        connection={settingsPlatform ? connections[settingsPlatform] : undefined}
-        onClose={() => setSettingsPlatform(null)}
-        onConnect={handleConnect}
-        onDisconnect={handleDisconnect}
-        onSaved={(plat) => {
-          onNotify({
-            type: 'success',
-            text: `บันทึกคีย์ ${PLATFORM_LABELS[plat]} แล้ว กดเชื่อมบัญชีต่อได้เลย`,
-          });
-        }}
-      />
+      {settingsPlatform && (
+        <PlatformSettingsDrawer
+          platform={settingsPlatform}
+          connection={connections[settingsPlatform]}
+          error={connectError}
+          busy={!!connectingPlatform}
+          onClose={() => setSettingsPlatform(null)}
+          onConnect={handleConnect}
+          onDisconnect={disconnect}
+          caption={composer.globalContent.caption}
+          video={composer.selected[0]}
+        />
+      )}
 
       {/* Pre-Publish Confirmation Summary Modal */}
-      <PublishConfirmModal
+      {pendingSubmission && channel && <PublishConfirmModal
+        channel={channel}
+        onUploaded={onUploaded}
+        onSent={composer.clearSent}
+        onReconnect={() => { setPendingSubmission(null); disconnect(); setSettingsPlatform("youtube"); }}
         submission={pendingSubmission}
-        activePlatforms={activePlatforms}
-        connections={connections}
         uid={uid}
         onClose={() => setPendingSubmission(null)}
         onSuccess={(msg) => {
@@ -619,7 +510,7 @@ export function NodeWorkspace({
           composer.resetAfterPublish();
           setLaunched({ text: msg, platforms: activePlatforms });
         }}
-      />
+      />}
     </Sky>
   );
 }

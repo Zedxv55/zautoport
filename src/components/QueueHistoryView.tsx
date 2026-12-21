@@ -1,16 +1,14 @@
 import { useMemo, useState } from 'react';
-import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
-import { ChevronLeft, ChevronRight, ExternalLink, RotateCcw, X } from 'lucide-react';
-import { db } from '../lib/firebase';
+import { ChevronLeft, ChevronRight, ExternalLink } from 'lucide-react';
 import { PLATFORM_LABELS, type JobStatus, type PostJobDoc, type VideoAssetDoc } from '../types/autoport';
-import { bangkokLocalToUtcIso, utcIsoToBangkokParts } from '../utils/scheduling';
+import { utcIsoToBangkokParts } from '../utils/scheduling';
 import { PlatformLogo } from './PlatformLogos';
 import { Flaps, PlaneIcon, useNow } from './Sky';
 
 const STATUS_META: Record<JobStatus, { label: string; color: string; lamp: string }> = {
   scheduled: { label: 'รอโพสต์', color: 'text-white', lamp: 'bg-white' },
   processing: { label: 'กำลังโพสต์', color: 'text-sun', lamp: 'bg-sun lamp-live' },
-  published: { label: 'โพสต์แล้ว', color: 'text-[#6df0b8]', lamp: 'bg-[#6df0b8]' },
+  published: { label: 'YouTube รับแล้ว', color: 'text-[#6df0b8]', lamp: 'bg-[#6df0b8]' },
   failed: { label: 'ไม่สำเร็จ', color: 'text-[#ff9aa9]', lamp: 'bg-[#ff9aa9]' },
   cancelled: { label: 'ยกเลิกแล้ว', color: 'text-[#a7aecd]', lamp: 'bg-[#6f78a3]' },
 };
@@ -19,7 +17,7 @@ const FILTERS = [
   ['all', 'ทั้งหมด'],
   ['scheduled', 'รอโพสต์'],
   ['processing', 'กำลังโพสต์'],
-  ['published', 'โพสต์แล้ว'],
+  ['published', 'รับแล้ว'],
   ['failed', 'ไม่สำเร็จ'],
   ['cancelled', 'ยกเลิกแล้ว'],
 ] as const;
@@ -51,21 +49,14 @@ const THAI_MONTHS_FULL = [
 export function QueueHistoryView({
   jobs,
   videos,
-  onNotify,
   onCompose,
 }: {
   jobs: PostJobDoc[];
   videos: VideoAssetDoc[];
   onCompose: () => void;
-  onNotify: (msg: { type: 'info' | 'error' | 'success'; text: string }) => void;
 }) {
   const [viewMode, setViewMode] = useState<'table' | 'calendar'>('table');
   const [statusFilter, setStatusFilter] = useState<'all' | JobStatus>('all');
-  const [editingJob, setEditingJob] = useState<PostJobDoc | null>(null);
-  const [editDate, setEditDate] = useState('');
-  const [editTime, setEditTime] = useState('');
-  const [uncertainRetryJob, setUncertainRetryJob] = useState<PostJobDoc | null>(null);
-
   // Calendar month state in Asia/Bangkok
   const [calMonth, setCalMonth] = useState(() => {
     const bkkNow = new Date(Date.now() + 7 * 60 * 60 * 1000);
@@ -77,70 +68,6 @@ export function QueueHistoryView({
     return jobs.filter((j) => j.status === statusFilter);
   }, [jobs, statusFilter]);
 
-  const handleOpenReschedule = (job: PostJobDoc) => {
-    const parts = utcIsoToBangkokParts(job.scheduledAt);
-    setEditDate(parts.date);
-    setEditTime(parts.time);
-    setEditingJob(job);
-  };
-
-  const handleSaveReschedule = async () => {
-    if (!editingJob) return;
-    try {
-      const nextUtc = bangkokLocalToUtcIso(editDate, editTime);
-      await updateDoc(doc(db, 'post_jobs', editingJob.id), {
-        scheduledAt: nextUtc,
-        updatedAt: serverTimestamp(),
-      });
-      setEditingJob(null);
-      onNotify({ type: 'success', text: 'อัปเดตเวลาโพสต์เรียบร้อยแล้ว' });
-    } catch (err) {
-      onNotify({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'ไม่สามารถแก้เวลาได้',
-      });
-    }
-  };
-
-  const handleCancelJob = async (job: PostJobDoc) => {
-    try {
-      await updateDoc(doc(db, 'post_jobs', job.id), {
-        status: 'cancelled',
-        updatedAt: serverTimestamp(),
-      });
-      onNotify({ type: 'info', text: 'ยกเลิกงานโพสต์เรียบร้อยแล้ว' });
-    } catch (err) {
-      onNotify({ type: 'error', text: 'ทำรายการไม่สำเร็จ ลองใหม่อีกครั้ง' });
-    }
-  };
-
-  const executeRetryJob = async (job: PostJobDoc) => {
-    try {
-      await updateDoc(doc(db, 'post_jobs', job.id), {
-        status: 'scheduled',
-        attempts: 0,
-        uncertainPublish: false,
-        platformContainerId: '',
-        errorMessage: '',
-        scheduledAt: new Date().toISOString(),
-        updatedAt: serverTimestamp(),
-      });
-      setUncertainRetryJob(null);
-      onNotify({ type: 'success', text: 'นำงานเข้าคิวเพื่อลองโพสต์ใหม่อีกครั้งแล้ว' });
-    } catch (err) {
-      onNotify({ type: 'error', text: 'ทำรายการไม่สำเร็จ ลองใหม่อีกครั้ง' });
-    }
-  };
-
-  const handleRetryClick = (job: PostJobDoc) => {
-    if (job.uncertainPublish) {
-      setUncertainRetryJob(job);
-      return;
-    }
-    void executeRetryJob(job);
-  };
-
-  // Calendar grid computation
   const calendarDays = useMemo(() => {
     const firstDow = new Date(Date.UTC(calMonth.year, calMonth.month, 1)).getUTCDay();
     const daysInMonth = new Date(Date.UTC(calMonth.year, calMonth.month + 1, 0)).getUTCDate();
@@ -172,14 +99,14 @@ export function QueueHistoryView({
   const today = dayOf(now);
   const tomorrow = dayOf(now + 86400000);
 
-  const isWaiting = (j: PostJobDoc) => j.status === 'scheduled' || j.status === 'processing';
+  const isWaiting = (j: PostJobDoc) => j.status === 'scheduled' && Date.parse(j.scheduledAt) > now;
   // ที่กำลังจะออกขึ้นก่อน (ใกล้สุดอยู่บน) แล้วตามด้วยประวัติ (ล่าสุดอยู่บน)
   const upcoming = filteredJobs
     .filter(isWaiting)
     .sort((x, y) => x.scheduledAt.localeCompare(y.scheduledAt));
   const history = filteredJobs.filter((j) => !isWaiting(j));
   const nextJob = jobs
-    .filter((j) => j.status === 'scheduled')
+    .filter(isWaiting)
     .sort((x, y) => x.scheduledAt.localeCompare(y.scheduledAt))[0];
   const nextLogos = nextJob
     ? jobs.filter(
@@ -254,33 +181,8 @@ export function QueueHistoryView({
                   ดูโพสต์ <ExternalLink className="w-4 h-4" />
                 </a>
               )}
-              {job.status === 'scheduled' && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => handleOpenReschedule(job)}
-                    className="btn btn-sm bg-white/10 hover:bg-white/20"
-                  >
-                    เลื่อนเวลา
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleCancelJob(job)}
-                    className="btn btn-sm text-[#ff9aa9] hover:bg-white/10"
-                  >
-                    ยกเลิก
-                  </button>
-                </>
-              )}
-              {job.status === 'failed' && (
-                <button
-                  type="button"
-                  onClick={() => handleRetryClick(job)}
-                  className="btn btn-sm bg-sun text-ink"
-                >
-                  <RotateCcw className="w-4 h-4" /> ลองใหม่
-                </button>
-              )}
+              <a className="btn btn-sm bg-white/10 hover:bg-white/20" target="_blank" rel="noreferrer"
+                href={'https://studio.youtube.com/video/' + job.publishedId + '/edit'}>จัดการใน Studio</a>
             </div>
             {job.errorMessage && job.status !== 'published' && (
               <p className="col-span-full text-sm leading-relaxed text-[#ffb9c3] break-words">
@@ -296,6 +198,7 @@ export function QueueHistoryView({
   return (
     <div className="flex-1 overflow-y-auto bg-ink text-white pt-[92px] pb-10">
       <div className="max-w-5xl mx-auto px-4 sm:px-6 space-y-6">
+        <p className="text-sm text-[#dfe4f7]">ประวัติในแท็บนี้ · ตรวจการประมวลผล แก้เวลา หรือยกเลิกใน YouTube Studio</p>
         {nextJob ? (
           <section className="rise flex flex-wrap items-end justify-between gap-5">
             <div className="min-w-0">
@@ -455,74 +358,6 @@ export function QueueHistoryView({
         <p className="text-sm text-[#b9c0de]">ทุกเวลาเป็นเวลาไทย</p>
       </div>
 
-      {editingJob && (
-        <div
-          className="backdrop fixed inset-0 z-50 grid place-items-center p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="เลื่อนเวลาโพสต์"
-        >
-          <div className="sheet pop max-w-sm w-full p-5 space-y-4">
-            <div className="flex items-center gap-3">
-              <PlatformLogo platform={editingJob.platform} className="w-9 h-9 shrink-0" />
-              <div className="min-w-0 flex-1">
-                <h2 className="text-xl">เลื่อนเวลา</h2>
-                <p className="text-sm text-muted truncate">{editingJob.videoFileName}</p>
-              </div>
-              <button type="button" aria-label="ปิด" onClick={() => setEditingJob(null)} className="icon-btn">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <input
-              type="date"
-              aria-label="วันที่ใหม่"
-              value={editDate}
-              onChange={(e) => setEditDate(e.target.value)}
-              className="field"
-            />
-            <input
-              type="time"
-              aria-label="เวลาใหม่"
-              value={editTime}
-              onChange={(e) => setEditTime(e.target.value)}
-              className="field"
-            />
-            <button type="button" onClick={handleSaveReschedule} className="btn btn-go w-full">
-              บันทึกเวลาใหม่
-            </button>
-          </div>
-        </div>
-      )}
-
-      {uncertainRetryJob && (
-        <div
-          className="backdrop fixed inset-0 z-50 grid place-items-center p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="ยืนยันการลองโพสต์ซ้ำ"
-        >
-          <div className="sheet pop max-w-md w-full p-6 space-y-4">
-            <h2 className="text-xl">เช็กก่อนว่าโพสต์ไปแล้วหรือยัง</h2>
-            <p className="leading-relaxed text-muted">
-              สัญญาณขาดตอนส่ง <b className="text-ink">{uncertainRetryJob.videoFileName}</b> ไป{' '}
-              {PLATFORM_LABELS[uncertainRetryJob.platform]} เลยไม่แน่ใจว่าขึ้นแล้วหรือยัง
-              เปิดบัญชีดูก่อน จะได้ไม่โพสต์ซ้ำ
-            </p>
-            <div className="flex flex-wrap gap-3">
-              <button type="button" onClick={() => setUncertainRetryJob(null)} className="btn btn-soft">
-                ไว้ก่อน
-              </button>
-              <button
-                type="button"
-                onClick={() => executeRetryJob(uncertainRetryJob)}
-                className="btn btn-go flex-1"
-              >
-                เช็กแล้ว โพสต์ใหม่
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

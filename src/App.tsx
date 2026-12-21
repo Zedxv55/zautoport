@@ -1,20 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
-import {
-  collection,
-  doc,
-  limit,
-  onSnapshot,
-  orderBy,
-  query,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  where,
-} from 'firebase/firestore';
-import { getDownloadURL, ref } from 'firebase/storage';
 import { AlertTriangle, CalendarClock, CheckCircle2, Clapperboard, Info, LogOut, X } from 'lucide-react';
-import { auth, db, handleFirestoreError, storage } from './lib/firebase';
+import { auth } from './lib/firebase';
 import { AuthScreen, EmailVerificationGate, type LegalPageKind } from './components/AuthScreen';
 import { AutoportLogo } from './components/AutoportLogo';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -23,8 +10,6 @@ import { NodeWorkspace } from './components/NodeWorkspace';
 import { QueueHistoryView } from './components/QueueHistoryView';
 import { PlaneIcon, Sky, bangkokMinutes } from './components/Sky';
 import type {
-  PlatformConnectionDoc,
-  PlatformId,
   PostJobDoc,
   VideoAssetDoc,
   WorkspaceDoc,
@@ -82,17 +67,11 @@ function AutoportApp() {
   const [legalPage, setLegalPage] = useState<LegalPageKind | null>(getInitialLegalRoute);
 
   const [workspace, setWorkspace] = useState<WorkspaceDoc | null>(null);
-  const [connections, setConnections] = useState<Partial<Record<PlatformId, PlatformConnectionDoc>>>(
-    {},
-  );
   const [videos, setVideos] = useState<VideoAssetDoc[]>([]);
   const [jobs, setJobs] = useState<PostJobDoc[]>([]);
   const [toast, setToast] = useState<{ type: 'info' | 'error' | 'success'; text: string } | null>(
     null,
   );
-
-  const saveTimerRef = useRef<number | null>(null);
-  const pendingPatchRef = useRef<Partial<WorkspaceDoc>>({});
 
   const showToast = useCallback((msg: { type: 'info' | 'error' | 'success'; text: string }) => {
     setToast(msg);
@@ -104,186 +83,25 @@ function AutoportApp() {
     return () => window.clearTimeout(t);
   }, [toast]);
 
-  const clearAccountState = useCallback(() => {
-    if (saveTimerRef.current !== null) {
-      window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
-    pendingPatchRef.current = {};
-    setWorkspace(null);
-    setConnections({});
+  useEffect(() => onAuthStateChanged(auth, next => {
+    setWorkspace(next ? createDefaultWorkspace(next.uid) : null);
     setVideos([]);
     setJobs([]);
+    setToast(null);
+    setActiveTab('canvas');
+    setUser(next);
+    setAuthReady(true);
+  }), []);
+
+  const handleSaveWorkspace = useCallback((patch: Partial<WorkspaceDoc>) => {
+    setWorkspace(prev => prev ? { ...prev, ...patch } : null);
   }, []);
 
-  useEffect(() => {
-    let prevUid: string | null = null;
-    const unsub = onAuthStateChanged(auth, (fbUser) => {
-      const nextUid = fbUser?.uid ?? null;
-      if (prevUid !== nextUid) {
-        clearAccountState();
-        prevUid = nextUid;
-      }
-      setUser(fbUser);
-      setAuthReady(true);
-    });
-    return unsub;
-  }, [clearAccountState]);
-
-  const uid = user?.uid;
-  const isVerified = Boolean(user?.emailVerified);
-
-  // Subscribe to workspace, connections, videos, and jobs when authenticated & verified
-  useEffect(() => {
-    if (!authReady || !uid || !isVerified) {
-      clearAccountState();
-      return;
+  const recordUpload = useCallback((job: PostJobDoc) => {
+    if (user && user.uid === job.ownerId && auth.currentUser?.uid === user.uid) {
+      setJobs(prev => [job, ...prev]);
     }
-
-    const wsRef = doc(db, 'workspaces', uid);
-    const unsubWs = onSnapshot(
-      wsRef,
-      async (snap) => {
-        if (snap.exists()) {
-          setWorkspace(snap.data() as WorkspaceDoc);
-        } else {
-          const initial = createDefaultWorkspace(uid);
-          setWorkspace(initial);
-          try {
-            await setDoc(wsRef, {
-              ...initial,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-          } catch (err) {
-            handleFirestoreError(err, 'create', `workspaces/${uid}`);
-          }
-        }
-      },
-      (err) => handleFirestoreError(err, 'get', `workspaces/${uid}`),
-    );
-
-    const connQuery = query(
-      collection(db, 'platform_connections'),
-      where('ownerId', '==', uid),
-      limit(10),
-    );
-    const unsubConn = onSnapshot(
-      connQuery,
-      (snap) => {
-        const next: Partial<Record<PlatformId, PlatformConnectionDoc>> = {};
-        for (const d of snap.docs) {
-          const data = d.data() as PlatformConnectionDoc;
-          next[data.platform] = data;
-        }
-        setConnections(next);
-      },
-      (err) => handleFirestoreError(err, 'list', 'platform_connections'),
-    );
-
-    const videoQuery = query(
-      collection(db, 'videos'),
-      where('ownerId', '==', uid),
-      orderBy('sortOrder', 'asc'),
-      limit(50),
-    );
-    const unsubVideos = onSnapshot(
-      videoQuery,
-      (snap) => {
-        const docsList = snap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<VideoAssetDoc, 'id'>),
-        }));
-        setVideos((prev) => {
-          const previewMap = new Map(prev.map((v) => [v.id, v]));
-          const known = new Set(docsList.map((d) => d.id));
-          // คลิปที่ยังอัปโหลดไม่เสร็จยังไม่มีในฐานข้อมูล ต้องเก็บไว้ไม่ให้หายจากจอ
-          const uploading = prev.filter((v) => !known.has(v.id) && (v.uploadProgress ?? 100) < 100);
-          const saved = docsList.map((d) => {
-            const existingLocal = previewMap.get(d.id);
-            return {
-              ...d,
-              previewUrl: existingLocal?.previewUrl || '',
-              uploadProgress: existingLocal?.uploadProgress ?? 100,
-            };
-          });
-          return [...saved, ...uploading];
-        });
-
-        for (const item of docsList) {
-          if (item.storagePath) {
-            void getDownloadURL(ref(storage, item.storagePath))
-              .then((url) => {
-                setVideos((prev) =>
-                  prev.map((v) =>
-                    v.id === item.id && !v.previewUrl ? { ...v, previewUrl: url } : v,
-                  ),
-                );
-              })
-              .catch(() => {});
-          }
-        }
-      },
-      (err) => handleFirestoreError(err, 'list', 'videos'),
-    );
-
-    const jobsQuery = query(
-      collection(db, 'post_jobs'),
-      where('ownerId', '==', uid),
-      orderBy('scheduledAt', 'desc'),
-      limit(100),
-    );
-    const unsubJobs = onSnapshot(
-      jobsQuery,
-      (snap) => {
-        setJobs(
-          snap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<PostJobDoc, 'id'>),
-          })),
-        );
-      },
-      (err) => handleFirestoreError(err, 'list', 'post_jobs'),
-    );
-
-    return () => {
-      unsubWs();
-      unsubConn();
-      unsubVideos();
-      unsubJobs();
-      if (saveTimerRef.current !== null) {
-        window.clearTimeout(saveTimerRef.current);
-        saveTimerRef.current = null;
-      }
-      pendingPatchRef.current = {};
-    };
-  }, [authReady, uid, isVerified, emailVerifiedTick, clearAccountState]);
-
-  // Debounced auto-save for workspace positions, edges, viewport, and recurring slots
-  const handleSaveWorkspace = useCallback(
-    (patch: Partial<WorkspaceDoc>) => {
-      if (!uid) return;
-      pendingPatchRef.current = { ...pendingPatchRef.current, ...patch };
-      if (saveTimerRef.current !== null) {
-        window.clearTimeout(saveTimerRef.current);
-      }
-      saveTimerRef.current = window.setTimeout(async () => {
-        const toWrite = pendingPatchRef.current;
-        pendingPatchRef.current = {};
-        saveTimerRef.current = null;
-        if (Object.keys(toWrite).length === 0) return;
-        try {
-          await updateDoc(doc(db, 'workspaces', uid), {
-            ...toWrite,
-            updatedAt: serverTimestamp(),
-          });
-        } catch (err) {
-          handleFirestoreError(err, 'update', `workspaces/${uid}`);
-        }
-      }, 1200);
-    },
-    [uid],
-  );
+  }, [user]);
 
   if (legalPage) {
     return (
@@ -378,7 +196,6 @@ function AutoportApp() {
             aria-label="ออกจากระบบ"
             title="ออกจากระบบ"
             onClick={() => {
-              clearAccountState();
               void signOut(auth);
             }}
             className="icon-btn !w-11 !h-11"
@@ -412,7 +229,8 @@ function AutoportApp() {
             uid={user.uid}
             workspace={workspace}
             onSaveWorkspace={handleSaveWorkspace}
-            connections={connections}
+            key={user.uid}
+            onUploaded={recordUpload}
             videos={videos}
             setVideos={setVideos}
             jobs={jobs}
@@ -429,7 +247,6 @@ function AutoportApp() {
         <QueueHistoryView
           jobs={jobs}
           videos={videos}
-          onNotify={showToast}
           onCompose={() => setActiveTab('canvas')}
         />
       )}
