@@ -25,9 +25,9 @@ test('TikTok validation requires explicit privacy level and terms consent', () =
   assert.equal(res.errors.length, 2);
 });
 
-test('Instagram Reels rejects videos longer than 90 seconds', () => {
+test('Instagram Reels rejects videos longer than 15 minutes', () => {
   const res = validateVideoForPlatform(
-    { ...sampleVideo, durationSec: 120 },
+    { ...sampleVideo, durationSec: 901 },
     'instagram',
     {
       caption: 'IG Reel',
@@ -37,7 +37,7 @@ test('Instagram Reels rejects videos longer than 90 seconds', () => {
     },
   );
   assert.equal(res.valid, false);
-  assert.match(res.errors[0], /90 วินาที/);
+  assert.match(res.errors[0], /900 วินาที/);
 });
 
 test('YouTube validation passes with valid title and video', () => {

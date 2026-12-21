@@ -22,16 +22,16 @@ export const PLATFORM_SPECS: Record<
   }
 > = {
   facebook: {
-    maxSizeBytes: 4 * 1024 * 1024 * 1024, // 4 GB
+    maxSizeBytes: 1024 * 1024 * 1024, // 1 GB: single-request upload
     minDurationSec: 3,
-    maxDurationSec: 90,
+    maxDurationSec: 1200,
     maxCaptionChars: 5000,
     allowedMimeTypes: ['video/mp4', 'video/quicktime'],
   },
   instagram: {
-    maxSizeBytes: 1024 * 1024 * 1024, // 1 GB
+    maxSizeBytes: 300 * 1024 * 1024, // Instagram Reels API limit
     minDurationSec: 3,
-    maxDurationSec: 90,
+    maxDurationSec: 900,
     maxCaptionChars: 2200,
     allowedMimeTypes: ['video/mp4', 'video/quicktime'],
   },
@@ -73,8 +73,7 @@ export function validateVideoForPlatform(
   }
 
   if (video.sizeBytes <= 0 || video.sizeBytes > spec.maxSizeBytes) {
-    const maxGb = (spec.maxSizeBytes / (1024 * 1024 * 1024)).toFixed(1);
-    errors.push(`ไฟล์ ${video.fileName} มีขนาดเกินขีดจำกัดของ ${platform} (สูงสุด ${maxGb} GB)`);
+    errors.push(`ไฟล์ ${video.fileName} มีขนาดเกินขีดจำกัดของ ${platform} (สูงสุด ${formatFileSize(spec.maxSizeBytes)})`);
   }
 
   const maxDur =
@@ -107,6 +106,10 @@ export function validateVideoForPlatform(
     errors.push(
       `แคปชั่นและแฮชแท็กสำหรับ ${platform} ยาวเกิน ${spec.maxCaptionChars.toLocaleString()} ตัวอักษร`,
     );
+  }
+
+  if (platform === 'instagram' && (combinedCaption.match(/#[^\s#]+/g)?.length || 0) > 30) {
+    errors.push('Instagram ใส่แฮชแท็กได้ไม่เกิน 30 อัน');
   }
 
   if (platform === 'youtube') {

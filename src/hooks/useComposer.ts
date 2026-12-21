@@ -82,7 +82,15 @@ export function useComposer({
   const [uploadError, setUploadError] = useState('');
 
   const [useSameCaption, setUseSameCaption] = useState(true);
-  const [globalContent, setGlobalContent] = useState<PerVideoPlatformContent>(EMPTY_CONTENT);
+  // Text survives a refresh. Clips cannot: the browser forgets chosen files.
+  const draftKey = 'zautoport:draft:' + uid;
+  const [globalContent, setGlobalContent] = useState<PerVideoPlatformContent>(() => {
+    try { return { ...EMPTY_CONTENT, ...JSON.parse(localStorage.getItem(draftKey) || '{}') }; }
+    catch { return EMPTY_CONTENT; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem(draftKey, JSON.stringify(globalContent)); } catch { /* storage full or blocked */ }
+  }, [draftKey, globalContent]);
   const [perContent, setPerContent] = useState<ComposerSubmission['perVideoPlatformContent']>({});
 
   // TikTok: ห้ามมีค่าเริ่มต้นของความเป็นส่วนตัว

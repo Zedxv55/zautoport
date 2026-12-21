@@ -64,7 +64,7 @@ export function PublishConfirmModal({
           publishAt: isNow ? undefined : times[i],
         };
         const account = platform === 'youtube' ? undefined : social[platform];
-        const { errors } = validateVideoForPlatform(video, platform, {
+        const { errors, warnings } = validateVideoForPlatform(video, platform, {
           ...content, platformOptions: opts,
           connection: account && { selectedPageId: account.selectedPageId, creatorInfo: account.creatorInfo } as PlatformConnectionDoc,
         });
@@ -76,7 +76,7 @@ export function PublishConfirmModal({
           if (!account || account.expires <= Date.now()) errors.push('กรุณาเชื่อมบัญชี ' + PLATFORM_LABELS[platform] + ' ใหม่');
           if (!isNow) errors.push(PLATFORM_LABELS[platform] + ' โพสต์ได้แบบ "ตอนนี้" เท่านั้น ตั้งเวลาได้เฉพาะ YouTube');
         }
-        return { key: platform + ':' + video.id, platform, video, upload, content, errors };
+        return { key: platform + ':' + video.id, platform, video, upload, content, errors, warnings };
       }));
       return { items, error: '' };
     } catch (err) {
@@ -167,7 +167,7 @@ export function PublishConfirmModal({
             {t === 'facebook' && <p className="text-sm">เผยแพร่สาธารณะบนเพจ</p>}
           </section>)}
           <p className="text-muted text-sm">ส่งจากแท็บนี้ กรุณาเปิดแท็บไว้จนส่งครบ</p>
-          {plan.items.map(({ key, platform, video, upload, errors }) => (
+          {plan.items.map(({ key, platform, video, upload, errors, warnings }) => (
             <article key={key} className="p-4 bg-white rounded-2xl flex gap-3">
               <video src={video.previewUrl} muted playsInline controls preload="metadata" className="w-28 h-36 rounded-xl bg-ink" />
               <div className="min-w-0 break-words">
@@ -176,6 +176,7 @@ export function PublishConfirmModal({
                 <p className="whitespace-pre-wrap">{upload.description}</p>
                 <p className="text-sm font-semibold">{sent.current.has(key) ? 'รับแล้ว' :
                   upload.publishAt ? utcIsoToBangkokParts(upload.publishAt).display : 'ตอนนี้เลย'}</p>
+                {warnings.map(msg => <p key={msg} className="text-sm text-muted">{msg}</p>)}
                 {errors.map(msg => <p key={msg} className="text-coral">{msg}</p>)}
               </div>
             </article>

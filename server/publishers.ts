@@ -39,9 +39,9 @@ export function calculateTikTokChunks(videoSize: number): {
   totalChunkCount: number;
   ranges: Array<{ start: number; end: number }>;
 } {
-  const FIVE_MB = 5 * 1024 * 1024;
   const TEN_MB = 10 * 1024 * 1024;
-  if (videoSize <= FIVE_MB) {
+  // Below two chunks TikTok needs the whole file as one chunk of its exact size.
+  if (videoSize < 2 * TEN_MB) {
     return {
       chunkSize: videoSize,
       totalChunkCount: 1,

@@ -20,12 +20,20 @@ class Problem extends Error {
   }
 }
 
+const REASONS: Record<string, string> = {
+  unaudited_client_can_only_post_to_private_accounts: 'TikTok: ตั้งบัญชีเป็น "ส่วนตัว" ในแอปก่อน แล้วเลือก "เฉพาะฉัน" (แอปยังไม่ผ่านการตรวจ)',
+  spam_risk_too_many_posts: 'TikTok: วันนี้บัญชีนี้โพสต์ครบโควตาแล้ว ลองใหม่พรุ่งนี้',
+  reached_active_user_cap: 'TikTok: วันนี้มีคนโพสต์ผ่านแอปครบจำนวนแล้ว ลองใหม่พรุ่งนี้',
+  rate_limit_exceeded: 'TikTok: ส่งถี่เกินไป รอ 1 นาทีแล้วกดอีกครั้ง',
+  access_token_invalid: 'สิทธิ์ TikTok หมดอายุ กรุณาเชื่อมบัญชีใหม่',
+};
+
 async function call(url: string, init: RequestInit): Promise<Data> {
   const res = await fetch(url, init);
   const data = (await res.json().catch(() => ({}))) as Data;
   const code = data.error?.code;
   if (!res.ok || (code && code !== 'ok')) {
-    throw new Problem(data.error?.message || data.debug_info?.message || 'แพลตฟอร์มปฏิเสธคำขอ (' + res.status + ')', 502);
+    throw new Problem(REASONS[code] || data.error?.message || data.debug_info?.message || 'แพลตฟอร์มปฏิเสธคำขอ (' + res.status + ')', 502);
   }
   return data;
 }

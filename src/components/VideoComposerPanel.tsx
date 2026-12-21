@@ -386,6 +386,12 @@ function CaptionStep({ c }: { c: Composer }) {
         />
       </div>
 
+      {(() => {
+        const file = (c.selected.find(v => v.id === currentId) || c.selected[0])?.file;
+        return file && <ShareToApp file={file}
+          text={[content.caption.trim(), content.hashtags.trim()].filter(Boolean).join('\n\n')} />;
+      })()}
+
       <div className="space-y-2" aria-label="จำนวนตัวอักษรต่อแพลตฟอร์ม">
         {(separate ? [plat] : choices).map((p) => {
           const max = PLATFORM_SPECS[p].maxCaptionChars;
@@ -408,6 +414,31 @@ function CaptionStep({ c }: { c: Composer }) {
           );
         })}
       </div>
+    </div>
+  );
+}
+
+// The phone's share sheet opens the clip inside TikTok, where a shop basket can be attached.
+function ShareToApp({ file, text }: { file: File; text: string }) {
+  const [note, setNote] = useState('');
+  const phone = matchMedia('(pointer: coarse)').matches && !!navigator.canShare?.({ files: [file] });
+  const share = () => {
+    // Both calls need the tap, so neither is awaited first. TikTok drops shared text.
+    const copied = text ? navigator.clipboard?.writeText(text).then(() => true, () => false) : undefined;
+    navigator.share({ files: [file] }).then(async () => {
+      setNote((await copied) ? 'คัดลอกแคปชั่นแล้ว วางในแอปได้เลย' : '');
+    }, (e) => { if (e.name !== 'AbortError') setNote('แชร์ไฟล์นี้ไม่ได้ ให้อัปโหลดจากในแอปแทน'); });
+  };
+  return (
+    <div className="space-y-2">
+      <p className="field-label !mb-0">ปักตะกร้า TikTok</p>
+      {phone ? (
+        <button type="button" onClick={share} className="btn btn-ink w-full">ส่งคลิปเข้าแอปในมือถือ</button>
+      ) : (
+        <p className="text-sm text-muted">เปิดเว็บนี้ในมือถือ แล้วจะมีปุ่มส่งคลิปเข้าแอป</p>
+      )}
+      <p className="text-sm text-muted">เลือก TikTok แล้วกดเพิ่มลิงก์สินค้าและโพสต์ในแอป การปักตะกร้าจากเว็บโดยตรงทำไม่ได้</p>
+      {note && <p className="note note-warn">{note}</p>}
     </div>
   );
 }
@@ -725,6 +756,7 @@ function OptionsStep({ c, onRefreshTikTok }: { c: Composer; onRefreshTikTok: () 
               <RefreshCw className="w-4 h-4" /> อัปเดตสิทธิ์
             </button>
           </div>
+          <p className="note note-warn">แอปยังไม่ผ่านการตรวจของ TikTok: ตั้งบัญชีเป็น "ส่วนตัว" ก่อน และเลือก "เฉพาะฉัน" ถ้าต้องการให้คนอื่นเห็นหรือปักตะกร้า ใช้ปุ่มส่งเข้าแอปในขั้น "ข้อความ"</p>
           {info?.creatorNickname && (
             <p className="text-sm text-muted">โพสต์ในชื่อ {info.creatorNickname}</p>
           )}
