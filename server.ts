@@ -453,4 +453,6 @@ async function startServer() {
   });
 }
 
-startServer();
+// Vercel invokes the same Express handlers through api/index.ts.
+export default app;
+if (!process.env.VERCEL) void startServer();

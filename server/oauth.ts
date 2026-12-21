@@ -21,7 +21,7 @@ const globalStore = globalThis as typeof globalThis & {
 const pendingStates = (globalStore.__autoportOAuthStates ??= new Map());
 
 export function getAppUrl(): string {
-  const raw = process.env['APP_URL'] || 'http://localhost:3000';
+  const raw = process.env['APP_URL'] || (process.env.VERCEL ? 'https://zport-three.vercel.app' : 'http://localhost:3000');
   return raw.replace(/\/+$/, '');
 }
 

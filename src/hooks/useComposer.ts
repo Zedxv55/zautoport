@@ -7,6 +7,7 @@ import {
   uploadBytesResumable,
   type UploadTask,
 } from 'firebase/storage';
+import { useZbackup } from './useZbackup';
 import { db, storage } from '../lib/firebase';
 import type {
   IntervalUnit,
@@ -151,17 +152,20 @@ export function useComposer({
       return next;
     });
 
-  const uploadFiles = async (fileList: FileList | null) => {
+  const uploadFiles = async (fileList: FileList | File[] | null, importing?: { batch: boolean; signal: AbortSignal }) => {
     if (!fileList || fileList.length === 0) return;
-    setUploadError('');
+    if (!importing) setUploadError('');
     const all = Array.from(fileList);
     // วางหลายไฟล์พร้อมกัน = เข้าโหมดหมู่ให้เอง
-    const batch = mode === 'batch' || all.length > 1;
+    const batch = mode === 'batch' || all.length > 1 || Boolean(importing?.batch);
     if (batch) setModeState('batch');
     const baseOrder = videosRef.current.reduce((m, v) => Math.max(m, v.sortOrder + 1), 0);
 
     for (let i = 0; i < all.length; i += 1) {
       const file = all[i];
+      if (importing && (!ALLOWED_MIME.includes(file.type) || !file.size || file.size > MAX_BYTES)) {
+        throw new Error('ใช้คลิป MP4, MOV, WebM หรือ AVI ขนาดไม่เกิน 4 GB');
+      }
       if (!ALLOWED_MIME.includes(file.type)) {
         setUploadError(`ใช้ไฟล์ ${file.name} ไม่ได้ รองรับเฉพาะ MP4, MOV, WebM และ AVI`);
         continue;
@@ -174,6 +178,7 @@ export function useComposer({
       const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
       const storagePath = `users/${uid}/videos/${videoId}/${safeName}`;
       const meta = await readVideoFileMetadata(file);
+      importing?.signal.throwIfAborted();
       const entry: VideoAssetDoc = {
         id: videoId,
         ownerId: uid,
@@ -191,6 +196,7 @@ export function useComposer({
       setSelectedIds((ids) => (batch ? [...ids, videoId] : [videoId]));
 
       const drop = (msg: string) => {
+        URL.revokeObjectURL(entry.previewUrl!);
         setUploadError(msg);
         setVideos((prev) => prev.filter((v) => v.id !== videoId));
         setSelectedIds((ids) => ids.filter((x) => x !== videoId));
@@ -210,7 +216,8 @@ export function useComposer({
         },
         (err) => {
           tasksRef.current.delete(videoId);
-          if (err.code !== 'storage/canceled') {
+          if (err.code === 'storage/canceled') URL.revokeObjectURL(entry.previewUrl!);
+          else {
             drop(`อัปโหลด ${file.name} ไม่สำเร็จ: ${err.message}`);
           }
         },
@@ -230,6 +237,7 @@ export function useComposer({
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
             });
+            URL.revokeObjectURL(entry.previewUrl!);
             setVideos((prev) =>
               prev.map((v) =>
                 v.id === videoId ? { ...v, uploadProgress: 100, previewUrl: url } : v,
@@ -244,6 +252,11 @@ export function useComposer({
       );
     }
   };
+
+  const zbackup = useZbackup(uid, async (file, batch, signal) => {
+    setStep('clip');
+    await uploadFiles([file], { batch, signal });
+  }, setUploadError);
 
   const removeVideo = async (video: VideoAssetDoc) => {
     setUploadError('');
@@ -288,7 +301,7 @@ export function useComposer({
     [],
   );
 
-  const isUploading = selected.some((v) => (v.uploadProgress ?? 100) < 100);
+  const isUploading = Boolean(zbackup.status) || selected.some((v) => (v.uploadProgress ?? 100) < 100);
 
   const plan = useMemo(() => {
     try {
@@ -344,7 +357,7 @@ export function useComposer({
 
   /** สิ่งที่ผู้ใช้ต้องทำต่อ ถ้า null แปลว่าพร้อมโพสต์ */
   const next: { step: StepId | 'platform'; text: string } | null =
-    selected.length === 0
+    zbackup.status ? { step: 'clip', text: 'กำลังรับคลิปจาก Zbackup' } : selected.length === 0
       ? { step: 'clip', text: 'ใส่คลิปก่อน' }
       : isUploading
         ? { step: 'clip', text: 'กำลังอัปโหลดคลิป' }
@@ -400,6 +413,7 @@ export function useComposer({
     selectedIds,
     toggleSelect,
     moveSelected,
+    zbackup,
     uploadFiles,
     uploadError,
     removeVideo,

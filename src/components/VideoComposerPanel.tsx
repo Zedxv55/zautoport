@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowUp,
   CalendarClock,
+  CloudDownload,
   Check,
   Film,
   ListVideo,
@@ -137,6 +138,20 @@ function ClipStep({ c }: { c: Composer }) {
         </span>
         <span className="block text-sm text-muted mt-0.5">MP4, MOV, WebM หรือ AVI ไม่เกิน 4 GB</span>
       </button>
+
+      {c.zbackup.enabled && (
+        c.zbackup.status ? (
+          <div className="flex gap-2 items-center rounded-2xl bg-mist p-3 text-sm">
+            <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
+            <span role="status" className="flex-1 min-w-0 break-words">{c.zbackup.status}</span>
+            <button type="button" className="font-semibold px-2 py-1" onClick={c.zbackup.cancel}>ยกเลิก</button>
+          </div>
+        ) : (
+          <button type="button" className="btn btn-soft w-full" onClick={c.zbackup.pick}>
+            <CloudDownload className="w-5 h-5" /> เลือกจาก Zbackup
+          </button>
+        )
+      )}
 
       {c.uploadError && (
         <p role="alert" className="note note-bad">

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { getApp, getApps, initializeApp } from 'firebase-admin/app';
+import { cert, getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
@@ -29,7 +29,12 @@ export function getFirebaseAppletConfig(): FirebaseAppletConfig {
 
 export function getFirebaseAdminApp() {
   const cfg = getFirebaseAppletConfig();
-  return getApps().length ? getApp() : initializeApp({ projectId: cfg.projectId });
+  if (getApps().length) return getApp();
+  const raw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
+  if (!raw) return initializeApp({ projectId: cfg.projectId });
+  const account = JSON.parse(raw);
+  if (account.project_id !== cfg.projectId) throw new Error('บัญชีบริการต้องเป็นของโปรเจกต์ Autoport');
+  return initializeApp({ projectId: cfg.projectId, credential: cert(account) });
 }
 
 export function getAdminDb(): Firestore {
