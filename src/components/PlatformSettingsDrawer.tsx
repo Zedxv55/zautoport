@@ -55,7 +55,7 @@ export function PlatformSettingsDrawer({ platform, connection, onClose, onConnec
               className="block text-sm underline">จัดการหรือเพิกถอนสิทธิ์ที่ Google</a>
           </>
         )}
-        {platform !== 'youtube' && <SocialLogin key={platform} platform={platform} session={session} busy={busy} error={error} onConnect={onConnect} onRemove={onRemoveSocial}/>}
+        {platform !== 'youtube' && <SocialLogin key={platform + "-login"} platform={platform} session={session} busy={busy} error={error} onConnect={onConnect} onRemove={onRemoveSocial}/>}
         <hr className="border-line" />
         <h3 className="text-lg">โพสต์ด้วยตนเอง</h3>
         <p className="text-muted">เปิด {name} ในแท็บใหม่ แล้วเลือกไฟล์และตรวจบัญชีก่อนโพสต์
@@ -72,7 +72,7 @@ export function PlatformSettingsDrawer({ platform, connection, onClose, onConnec
         <a href={tools[platform]} target="_blank" rel="noreferrer" className="btn btn-ink w-full">
           เปิด {platform === 'youtube' ? 'YouTube Studio' : name} ↗
         </a>
-        {platform !== 'youtube' && <PlatformApiSettings key={platform} platform={platform} />}
+        {platform !== 'youtube' && <PlatformApiSettings key={platform + "-api"} platform={platform} />}
       </div>
     </div>
   );

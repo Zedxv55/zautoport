@@ -19,17 +19,29 @@ async function get(path: string, params: Record<string, string>) {
   return data;
 }
 
+/** Says which of the three setup steps is missing. */
+async function explain(pages: Array<{ id: string; name: string; access_token?: string }>) {
+  if (!pages.length) return 'คุณยังไม่ได้อนุญาตเพจ Facebook ใดเลย กดเชื่อมใหม่แล้วเลือกเพจที่ผูกกับ Instagram';
+  const names = pages.map(p => p.name).join(', ').slice(0, 80);
+  for (const p of pages) {
+    // A linked account that is not yet Business or Creator shows up only here.
+    const linked = await get(p.id, { fields: 'connected_instagram_account', access_token: p.access_token || '' }).catch(() => null);
+    if (linked?.connected_instagram_account) return 'เพจ ' + p.name + ' ผูก Instagram แล้ว แต่บัญชียังไม่ใช่ Business หรือ Creator';
+  }
+  return 'เพจที่อนุญาตยังไม่มีเพจไหนผูก Instagram: ' + names;
+}
+
 export async function exchangeInstagramCode(code: string, appId: string, secret: string): Promise<ExchangeResult> {
   const app = { client_id: appId, client_secret: secret };
   const short = await get('oauth/access_token', { ...app, redirect_uri: getRedirectUri('instagram'), code });
   const long = await get('oauth/access_token', { ...app, grant_type: 'fb_exchange_token', fb_exchange_token: short.access_token });
   const pages = await get('me/accounts', {
-    fields: 'access_token,instagram_business_account{id,username,profile_picture_url}',
+    fields: 'name,access_token,instagram_business_account{id,username,profile_picture_url}',
     access_token: long.access_token,
   });
   // The first managed Page that has a professional Instagram account linked to it.
   const page = (pages.data || []).find((p: any) => p.instagram_business_account && p.access_token);
-  if (!page) throw Error('ไม่พบบัญชี Instagram แบบมืออาชีพที่ผูกกับเพจ Facebook ของคุณ');
+  if (!page) throw Error(await explain(pages.data || []));
   const account = page.instagram_business_account;
   return {
     accessToken: page.access_token,
