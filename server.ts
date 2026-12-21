@@ -50,7 +50,12 @@ function handleRouteError(res: Response, err: unknown) {
 }
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, service: 'autoport' });
+  res.json({
+    ok: true, service: 'autoport',
+    ...(process.env.VERCEL ? {
+      publishingConfigured: Boolean(process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim() && process.env.ENCRYPTION_KEY?.trim()),
+    } : {}),
+  });
 });
 
 // Save encrypted Client ID & Client Secret for a user's platform
@@ -453,6 +458,6 @@ async function startServer() {
   });
 }
 
-// Vercel invokes the same Express handlers through api/index.ts.
+// Vercel invokes the same Express handlers through api/index.js.
 export default app;
 if (!process.env.VERCEL) void startServer();
