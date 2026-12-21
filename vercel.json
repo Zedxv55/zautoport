@@ -1,7 +1,7 @@
 {
   "buildCommand": "npm run build",
   "functions": {
-    "api/index.js": { "includeFiles": "{firebase-applet-config.json,build/autoport.mjs}" }
+    "api/index.js": { "includeFiles": "{firebase-applet-config.json,build/autoport.cjs}" }
   },
   "rewrites": [
     { "source": "/api/:path*", "destination": "/api" },
