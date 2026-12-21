@@ -50,7 +50,7 @@ export function AuthShowcase({
     <Sky minutes={minutes} arcRange={wide ? [46, 61] : [80, 90]} className="relative min-h-dvh overflow-hidden">
       <div className="relative min-h-dvh max-w-[1360px] mx-auto flex flex-col lg:flex-row lg:items-stretch gap-4 lg:gap-12 p-4 sm:p-6 lg:p-8">
         <section className="relative flex-1 flex flex-col min-w-0">
-          <AutoportLogo size="lg" />
+          <AutoportLogo size="lg" minutes={minutes} />
 
           <div className="mt-4 lg:mt-10 text-white">
             <p className="font-display font-medium text-[30px] sm:text-5xl xl:text-[64px] leading-[1.25] lg:leading-[1.2]">
