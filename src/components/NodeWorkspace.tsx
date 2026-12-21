@@ -26,7 +26,9 @@ import {
   type WorkspaceDoc,
 } from '../types/autoport';
 import { LaunchOverlay } from './LaunchOverlay';
-import type { SocialSession } from './SocialLogin';
+import { connectSocial } from '../lib/socialConnect';
+import type { SocialSession } from '../lib/socialPost';
+import { loadAccounts, saveAccounts } from '../lib/accountStore';
 import { PlatformSettingsDrawer } from './PlatformSettingsDrawer';
 import { PublishConfirmModal } from './PublishConfirmModal';
 import { Sky, PlaneShape, bangkokMinutes, minutesOf, useNow } from './Sky';
@@ -145,8 +147,11 @@ export function NodeWorkspace({
   const [connectingPlatform, setConnectingPlatform] = useState<PlatformId | null>(null);
   const [pendingSubmission, setPendingSubmission] = useState<ComposerSubmission | null>(null);
 
+  const [saved] = useState(() => loadAccounts(uid));
   const [positions, setPositions] = useState(workspace.nodePositions);
-  const [activePlatforms, setActivePlatforms] = useState<PlatformId[]>(workspace.activePlatforms);
+  const [activePlatforms, setActivePlatforms] = useState<PlatformId[]>(() => [
+    ...(Object.keys(saved.social) as PlatformId[]), ...(saved.youtube ? ['youtube' as const] : []),
+  ]);
   const [recurringSlots, setRecurringSlots] = useState(workspace.recurringSlots);
 
   const [remaining, setRemaining] = useState(0);
@@ -154,8 +159,9 @@ export function NodeWorkspace({
   const isDesktop = useIsDesktop();
   const now = useNow();
 
-  const [social,setSocial]=useState<Partial<Record<PlatformId,SocialSession>>>({});
-  const [channel, setChannel] = useState<Channel | null>(null);
+  const [social, setSocial] = useState<Partial<Record<PlatformId, SocialSession>>>(saved.social);
+  const [channel, setChannel] = useState<Channel | null>(saved.youtube);
+  useEffect(() => saveAccounts(uid, { youtube: channel, social }), [uid, channel, social]);
   const [connectError, setConnectError] = useState('');
   const request = useRef<AbortController | null>(null);
   useEffect(() => {
@@ -188,11 +194,30 @@ export function NodeWorkspace({
   });
 
   const handleConnect = async (platform: PlatformId) => {
-    if (platform !== 'youtube') return setSettingsPlatform(platform);
-    if (connectingPlatform) return;
+    if (platform !== 'youtube') {
+      request.current?.abort();
+      const controller = request.current = new AbortController();
+      setConnectingPlatform(platform);
+      setConnectError('');
+      try {
+        const session = await connectSocial(platform, controller.signal);
+        if (controller.signal.aborted) return;
+        saveSocial(platform, session);
+        setSettingsPlatform(null);
+        onNotify({ type: 'success', text: 'เชื่อม ' + session.accountName + ' แล้ว' });
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        setConnectError(err instanceof Error ? err.message : 'เชื่อมไม่สำเร็จ');
+        setSettingsPlatform(platform);
+      } finally {
+        if (!controller.signal.aborted) setConnectingPlatform(null);
+      }
+      return;
+    }
+    if (connectingPlatform === 'youtube') return;
     request.current?.abort();
     setChannel(null);
-    const others = activePlatforms.filter((p) => p !== 'youtube');
+    const others = activePlatforms.filter((p) => p !== 'youtube' && connections[p]);
     setActivePlatforms(others);
     onSaveWorkspace({ activePlatforms: others });
     const controller = request.current = new AbortController();
@@ -205,7 +230,7 @@ export function NodeWorkspace({
       setActivePlatforms([...others, 'youtube']);
       onSaveWorkspace({ activePlatforms: [...others, 'youtube'] });
       setSettingsPlatform(null);
-      onNotify({ type: 'success', text: 'เชื่อมช่อง ' + next.name + ' ในแท็บนี้แล้ว' });
+      onNotify({ type: 'success', text: 'เชื่อมช่อง ' + next.name + ' แล้ว' });
     } catch (err) {
       if (controller.signal.aborted) return;
       const text = err instanceof YouTubeError ? err.message : 'เชื่อม YouTube ไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วลองใหม่';
@@ -324,7 +349,7 @@ export function NodeWorkspace({
     active: activePlatforms.includes(platform),
     onConnect: handleConnect,
     onToggle: handleTogglePlatform,
-    onOpenSettings: setSettingsPlatform,
+    onOpenSettings: (p: PlatformId) => { setConnectError(''); setSettingsPlatform(p); },
     onSelectFacebookPage: (pageId: string) =>
       setSocial((prev) => prev.facebook ? { ...prev, facebook: { ...prev.facebook, selectedPageId: pageId } } : prev),
   });
@@ -519,10 +544,10 @@ export function NodeWorkspace({
           connection={connections[settingsPlatform]}
           error={connectError}
           busy={!!connectingPlatform}
-          onClose={() => setSettingsPlatform(null)}
+          onClose={() => { setSettingsPlatform(null); setConnectError(''); }}
           onConnect={handleConnect}
           onDisconnect={disconnect}
-          session={social[settingsPlatform]} save={(s) => saveSocial(settingsPlatform, s)}
+          session={social[settingsPlatform]} onRemoveSocial={() => saveSocial(settingsPlatform, undefined)}
           caption={composer.globalContent.caption}
           video={composer.selected[0]}
         />

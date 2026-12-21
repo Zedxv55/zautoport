@@ -31,6 +31,20 @@ export function PublishConfirmModal({
   const sent = useRef(new Set<string>());
   const current = useRef<AbortController | null>(null);
   useEffect(() => () => current.current?.abort(), []);
+  const sending = !!progress;
+  useEffect(() => {
+    if (!sending || !('wakeLock' in navigator)) return;
+    let lock: WakeLockSentinel | undefined;
+    let over = false;
+    // The browser drops the lock when the tab is hidden, so ask again on return.
+    const hold = () => {
+      if (document.visibilityState !== 'visible') return;
+      navigator.wakeLock.request('screen').then(l => { if (over) void l.release(); else lock = l; }, () => {});
+    };
+    hold();
+    document.addEventListener('visibilitychange', hold);
+    return () => { over = true; document.removeEventListener('visibilitychange', hold); void lock?.release(); };
+  }, [sending]);
   const opts = submission.platformOptions;
   const isNow = submission.scheduleMode === 'now';
   const privacy = opts.youtubePrivacy || 'private';

@@ -290,7 +290,7 @@ export function AuthScreen({
         <h1 className="text-3xl">{headingText}</h1>
         <p className="text-muted mt-0.5">{subheadingText}</p>
         {mode === 'login' && <p className="text-sm mt-2 text-muted">
-          ใช้บัญชีในแท็บนี้เท่านั้น · เลือกช่อง YouTube แยกได้หลังเข้าสู่ระบบ
+          จำการเข้าสู่ระบบไว้ในเครื่องนี้ · เลือกช่อง YouTube แยกได้หลังเข้าสู่ระบบ
           {window.location.hash.startsWith('#zbackup=') && <strong className="block text-ink">เปิดแท็บ Zbackup ไว้ ระบบจะรับคลิปหลังเข้าสู่ระบบ</strong>}
         </p>}
       </div>

@@ -1,5 +1,6 @@
 import { PlatformApiSettings } from './PlatformApiSettings';
-import { SocialLogin, type SocialSession } from './SocialLogin';
+import { SocialLogin } from './SocialLogin';
+import type { SocialSession } from '../lib/socialPost';
 import { X } from 'lucide-react';
 import { useState } from 'react';
 import { PLATFORM_LABELS, type PlatformConnectionDoc, type PlatformId, type VideoAssetDoc } from '../types/autoport';
@@ -13,7 +14,7 @@ const tools = {
 };
 
 export function PlatformSettingsDrawer({ platform, connection, onClose, onConnect, onDisconnect,
-  error, busy, video, caption, session, save }: {
+  error, busy, video, caption, session, onRemoveSocial }: {
   platform: PlatformId;
   connection?: PlatformConnectionDoc;
   onClose: () => void;
@@ -24,7 +25,7 @@ export function PlatformSettingsDrawer({ platform, connection, onClose, onConnec
   video?: VideoAssetDoc;
   caption: string;
   session?:SocialSession;
-  save:(s?:SocialSession)=>void;
+  onRemoveSocial:()=>void;
 }) {
   const [copied, setCopied] = useState('');
   const name = PLATFORM_LABELS[platform];
@@ -44,17 +45,17 @@ export function PlatformSettingsDrawer({ platform, connection, onClose, onConnec
               <p className="text-sm text-muted break-all">{connection.accountId}</p>
             </div>}
             <p>Google จะให้คุณเลือกช่องและอนุญาตให้อ่านข้อมูลช่องกับอัปโหลดคลิป
-              สิทธิ์ใช้ในแท็บนี้เท่านั้น เมื่อหมดอายุให้เชื่อมใหม่</p>
+              สิทธิ์จำไว้ในเครื่องนี้ประมาณ 1 ชั่วโมง เมื่อหมดอายุให้เชื่อมใหม่</p>
             {error && <p className="note note-bad" role="alert">{error}</p>}
             <button type="button" className="btn btn-ink w-full" disabled={busy} onClick={() => onConnect(platform)}>
               {busy ? 'กำลังเชื่อม…' : connection ? 'เปลี่ยนช่องผ่าน Google' : 'เชื่อมผ่าน Google'}
             </button>
-            {connection && <button className="btn btn-soft w-full" onClick={onDisconnect}>ถอดช่องออกจากแท็บนี้</button>}
+            {connection && <button className="btn btn-soft w-full" onClick={onDisconnect}>ถอดช่องออกจากเครื่องนี้</button>}
             <a href="https://myaccount.google.com/connections" target="_blank" rel="noreferrer"
               className="block text-sm underline">จัดการหรือเพิกถอนสิทธิ์ที่ Google</a>
           </>
         )}
-        {platform !== 'youtube' && <SocialLogin key={platform} platform={platform} session={session} save={save}/>}
+        {platform !== 'youtube' && <SocialLogin key={platform} platform={platform} session={session} busy={busy} error={error} onConnect={onConnect} onRemove={onRemoveSocial}/>}
         <hr className="border-line" />
         <h3 className="text-lg">โพสต์ด้วยตนเอง</h3>
         <p className="text-muted">เปิด {name} ในแท็บใหม่ แล้วเลือกไฟล์และตรวจบัญชีก่อนโพสต์

@@ -47,12 +47,23 @@ export async function postToSocial(
     form.set('description', caption);
     form.set('source', file);
     const unsure = 'การส่งไป Facebook ขาดช่วง ตรวจที่เพจก่อนส่งซ้ำ';
-    let res: Response;
-    try {
-      res = await fetch('https://graph-video.facebook.com/v22.0/' + encodeURIComponent(pageId!) + '/videos', { method: 'POST', body: form, signal });
-    } catch { throw new SocialError(unsure, true); }
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.id) throw new SocialError(data.error?.message || unsure, !data.error);
+    // XMLHttpRequest, because fetch cannot report upload progress.
+    const { ok, data } = await new Promise<{ ok: boolean; data: any }>((resolve, reject) => {
+      signal.throwIfAborted();
+      const xhr = new XMLHttpRequest();
+      const fail = () => reject(new SocialError(unsure, true));
+      xhr.upload.onprogress = e => { if (e.lengthComputable) report(Math.min(99, Math.round(e.loaded / e.total * 100))); };
+      xhr.onload = () => {
+        let body: any = {};
+        try { body = JSON.parse(xhr.responseText); } catch { /* handled as unsure */ }
+        resolve({ ok: xhr.status >= 200 && xhr.status < 300, data: body });
+      };
+      xhr.onerror = xhr.onabort = fail;
+      signal.addEventListener('abort', () => xhr.abort(), { once: true });
+      xhr.open('POST', 'https://graph-video.facebook.com/v22.0/' + encodeURIComponent(pageId!) + '/videos');
+      xhr.send(form);
+    });
+    if (!ok || !data.id) throw new SocialError(data.error?.message || unsure, !data.error);
     report(100);
     return { id: String(data.id), url: 'https://www.facebook.com/' + pageId + '/videos/' + data.id };
   }

@@ -49,12 +49,16 @@ export function registerBrowserConnect(app: Express) {
       const session = encryptSecret(JSON.stringify({uid,p,expires:result.expiresAtMs,token:result.accessToken,accountId:result.accountId,pageTokens:result.pageTokens}));
       res.json({session,accountName:result.accountName,accountId:result.accountId,accountAvatar:result.accountAvatar,expires:result.expiresAtMs,
         pages:result.pages,selectedPageId:result.pages.length===1?result.pages[0].id:'',creatorInfo:result.creatorInfo});
-    } catch { res.status(400).json({error:'เชื่อมบัญชีไม่สำเร็จ กรุณาตรวจสิทธิ์และลองใหม่'}); }
+    } catch (e) {
+      // Show what the platform said; it names the fix (wrong secret, missing permission).
+      const reason = e instanceof Error && e.message ? ' (' + e.message.slice(0,200) + ')' : '';
+      res.status(400).json({error:'เชื่อมบัญชีไม่สำเร็จ กรุณาตรวจสิทธิ์และลองใหม่' + reason});
+    }
   });
   app.get('/auth/callback/:platform',(req,res,next)=>{
     const state = req.query.state;
     if (typeof state !== 'string' || !/^tab\.[0-9a-f]{64}$/.test(state) || !valid(String(req.params.platform))) return next();
     const data = JSON.stringify({type:'autoport:connect',platform:req.params.platform,state,code:typeof req.query.code==='string'?req.query.code:''}).replace(/</g,'\\u003c');
-    res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}).type('html').send('<meta charset="utf-8"><p>กลับไปที่แท็บ Autoport เพื่อดูผลการเชื่อมบัญชี</p><script>if(window.opener){window.opener.postMessage('+data+',location.origin);window.close()}</script>');
+    res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}).type('html').send('<meta charset="utf-8"><p>กลับไปที่แท็บ Autoport เพื่อดูผลการเชื่อมบัญชี</p><script>var d='+data+';try{new BroadcastChannel("zautoport-connect").postMessage(d)}catch(e){}if(window.opener){window.opener.postMessage(d,location.origin)}window.close()</script>');
   });
 }

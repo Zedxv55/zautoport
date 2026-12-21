@@ -68,7 +68,7 @@ export function PlatformCard({
           </h3>
           <p className="flex items-center gap-2 text-sm text-muted">
             <span className={`lamp ${meta.lamp}`} />
-            {isConnected ? name + ' · เฉพาะแท็บนี้' : platform === 'youtube' ? meta.label : 'โพสต์ด้วยตนเอง'}
+            {isConnected ? name + ' · เชื่อมแล้ว' : platform === 'youtube' ? meta.label : 'โพสต์ด้วยตนเอง'}
           </p>
         </div>
         <button
@@ -120,11 +120,11 @@ export function PlatformCard({
         ) : (
           <button
             type="button"
-            disabled={connecting}
+            disabled={connecting && platform === 'youtube'}
             onClick={() => onConnect(platform)}
             className="btn btn-ink w-full"
           >
-            {connecting ? 'กำลังเชื่อม...' : platform === 'youtube' ? 'เชื่อมผ่าน Google' : 'เชื่อมบัญชี / เครื่องมือโพสต์'}
+            {connecting ? 'กำลังเชื่อม...' : platform === 'youtube' ? 'เชื่อมผ่าน Google' : 'เชื่อมบัญชี'}
           </button>
         )}
       </div>
