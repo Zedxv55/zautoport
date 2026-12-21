@@ -1,16 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { metadata, uploadYouTube, YouTubeError, type Channel, type Upload } from '../lib/youtube';
-import type { PostJobDoc } from '../types/autoport';
+import type { PlatformConnectionDoc, PostJobDoc } from '../types/autoport';
 import type { ComposerSubmission } from '../hooks/useComposer';
 import { computeScheduledTimes, utcIsoToBangkokParts } from '../utils/scheduling';
 import { validateVideoForPlatform } from '../utils/validation';
 import { PlatformLogo } from './PlatformLogos';
+import { postToSocial, SocialError, type SocialSession } from '../lib/socialPost';
+import { PLATFORM_LABELS, type PlatformId } from '../types/autoport';
 
 export function PublishConfirmModal({
-  submission, uid, channel, onUploaded, onSent, onReconnect, onSuccess, onClose,
+  submission, uid, channel, social, targets, onRemaining, onUploaded, onSent, onReconnect, onSuccess, onClose,
 }: {
-  channel: Channel;
+  channel: Channel | null;
+  social: Partial<Record<PlatformId, SocialSession>>;
+  targets: PlatformId[];
+  onRemaining: (count: number) => void;
   onUploaded: (job: PostJobDoc) => void;
   onSent: (ids: string[]) => void;
   onReconnect: () => void;
@@ -35,8 +40,8 @@ export function PublishConfirmModal({
       const times = computeScheduledTimes(submission.videos.length, {
         ...submission, mode: submission.scheduleMode,
       });
-      const items = submission.videos.map((video, i) => {
-        const content = (!submission.useSameCaption && submission.perVideoPlatformContent[video.id]?.youtube)
+      const items = submission.videos.flatMap((video, i) => targets.map((platform) => {
+        const content = (!submission.useSameCaption && submission.perVideoPlatformContent[video.id]?.[platform])
           || submission.globalContent;
         const upload: Upload = {
           title: content.youtubeTitle.trim(),
@@ -44,16 +49,26 @@ export function PublishConfirmModal({
           madeForKids: !!opts.youtubeMadeForKids, privacy,
           publishAt: isNow ? undefined : times[i],
         };
-        const { errors } = validateVideoForPlatform(video, 'youtube', { ...content, platformOptions: opts });
+        const account = platform === 'youtube' ? undefined : social[platform];
+        const { errors } = validateVideoForPlatform(video, platform, {
+          ...content, platformOptions: opts,
+          connection: account && { selectedPageId: account.selectedPageId, creatorInfo: account.creatorInfo } as PlatformConnectionDoc,
+        });
         if (video.ownerId !== uid || !video.file) errors.push('กรุณาเลือกคลิปใหม่');
-        try { metadata(upload); } catch (e) { errors.push((e as Error).message); }
-        return { video, upload, content, errors };
-      });
+        if (platform === 'youtube') {
+          if (!channel) errors.push('กรุณาเชื่อมช่อง YouTube ใหม่');
+          try { metadata(upload); } catch (e) { errors.push((e as Error).message); }
+        } else {
+          if (!account || account.expires <= Date.now()) errors.push('กรุณาเชื่อมบัญชี ' + PLATFORM_LABELS[platform] + ' ใหม่');
+          if (!isNow) errors.push(PLATFORM_LABELS[platform] + ' โพสต์ได้แบบ "ตอนนี้" เท่านั้น ตั้งเวลาได้เฉพาะ YouTube');
+        }
+        return { key: platform + ':' + video.id, platform, video, upload, content, errors };
+      }));
       return { items, error: '' };
     } catch (err) {
       return { items: [], error: (err as Error).message };
     }
-  }, [submission, uid, isNow, opts, privacy]);
+  }, [submission, uid, isNow, opts, privacy, targets.join(), social, channel]);
 
   const invalid = !plan.items.length || plan.items.some(item => item.errors.length);
   const handleConfirm = async () => {
@@ -65,41 +80,54 @@ export function PublishConfirmModal({
     const preventClose = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = true; };
     window.addEventListener('beforeunload', preventClose);
     try {
-      for (const { video, upload, content } of plan.items) {
-        if (sent.current.has(video.id)) continue;
+      for (const { key, platform, video, upload, content } of plan.items) {
+        if (sent.current.has(key)) continue;
         signal.throwIfAborted();
-        const report = (pct: number) => setProgress('ส่งคลิป ' + (sent.current.size + 1) + '/' + plan.items.length + ' · ' + pct + '%');
+        onRemaining(plan.items.length - sent.current.size);
+        const report = (pct: number) => setProgress('ส่ง ' + PLATFORM_LABELS[platform] + ' ' + (sent.current.size + 1) + '/' + plan.items.length + ' · ' + pct + '%');
         report(0);
-        const result = await uploadYouTube(channel, video.file!, upload, signal, report);
-        sent.current.add(video.id);
-        onSent([video.id]);
-        onUploaded({
-          ...content, id: result.id, ownerId: uid, batchId, platformOptions: opts,
-          videoId: video.id, videoFileName: video.fileName, videoMimeType: video.mimeType,
-          videoSizeBytes: video.sizeBytes, videoDurationSec: video.durationSec, storagePath: '', platform: 'youtube',
-          scheduleMode: submission.scheduleMode, scheduledAt: result.publishAt || new Date().toISOString(),
-          status: result.publishAt ? 'scheduled' : 'published', attempts: 1,
-          lockExpiresAt: '', lockOwner: '', uncertainPublish: false, platformContainerId: '',
-          publishedId: result.id, publishedUrl: 'https://youtu.be/' + result.id, errorMessage: '',
-        });
-        if ((!isNow && !result.publishAt) || result.privacy !== (isNow ? privacy : 'private')) {
-          throw new YouTubeError('YouTube รับคลิปแล้ว โปรดตรวจเวลาและการมองเห็นใน Studio ก่อนส่งคลิปอื่น', false, true);
+        const record = (id: string, url: string, publishAt?: string) => {
+          sent.current.add(key);
+          if (targets.every((t) => sent.current.has(t + ':' + video.id))) onSent([video.id]);
+          onUploaded({
+            ...content, id: platform + '-' + id, ownerId: uid, batchId, platformOptions: opts,
+            videoId: video.id, videoFileName: video.fileName, videoMimeType: video.mimeType,
+            videoSizeBytes: video.sizeBytes, videoDurationSec: video.durationSec, storagePath: '', platform,
+            scheduleMode: submission.scheduleMode, scheduledAt: publishAt || new Date().toISOString(),
+            status: publishAt ? 'scheduled' : 'published', attempts: 1,
+            lockExpiresAt: '', lockOwner: '', uncertainPublish: false, platformContainerId: '',
+            publishedId: id, publishedUrl: url, errorMessage: '',
+          });
+        };
+        if (platform === 'youtube') {
+          const result = await uploadYouTube(channel!, video.file!, upload, signal, report);
+          record(result.id, 'https://youtu.be/' + result.id, result.publishAt);
+          if ((!isNow && !result.publishAt) || result.privacy !== (isNow ? privacy : 'private')) {
+            throw new YouTubeError('YouTube รับคลิปแล้ว โปรดตรวจเวลาและการมองเห็นใน Studio ก่อนส่งคลิปอื่น', false, true);
+          }
+        } else {
+          const result = await postToSocial(platform, social[platform]!, video.file!, upload.description, opts, video.durationSec, signal, report);
+          record(result.id, result.url);
         }
       }
-      onSuccess('YouTube รับแล้ว ' + sent.current.size + ' คลิป');
+      onSuccess('ส่งสำเร็จ ' + sent.current.size + ' โพสต์');
     } catch (err) {
       if (err instanceof YouTubeError) {
         setError(err.message);
         setReconnect(err.reconnect);
         setBlocked(err.uncertain);
+      } else if (err instanceof SocialError) {
+        setError(err.message);
+        setBlocked(err.uncertain);
       } else {
         setBlocked(true);
-        setError('การส่งหยุดลง ตรวจ YouTube Studio ก่อนส่งซ้ำ');
+        setError('การส่งหยุดลง ตรวจที่แพลตฟอร์มก่อนส่งซ้ำ');
       }
     } finally {
       window.removeEventListener('beforeunload', preventClose);
       current.current = null;
       setProgress('');
+      onRemaining(0);
     }
   };
 
@@ -112,30 +140,34 @@ export function PublishConfirmModal({
           <button disabled={!!progress} onClick={onClose} aria-label="ปิด" className="icon-btn bg-white"><X /></button>
         </header>
         <div className="px-5 pb-5 overflow-y-auto space-y-3">
-          <section className="rounded-2xl p-4 bg-white space-y-1">
+          {targets.includes('youtube') && channel && <section className="rounded-2xl p-4 bg-white space-y-1">
             <p className="font-semibold flex items-center gap-2"><PlatformLogo platform="youtube" className="w-6 h-6" />{channel.name}</p>
             <p className="text-muted text-sm break-all">{channel.id}</p>
             <p className="font-semibold">{!isNow ? 'ส่วนตัวจนถึงเวลาที่ตั้ง แล้วเผยแพร่สาธารณะ' :
               ({ public: 'สาธารณะ', unlisted: 'ไม่เป็นสาธารณะ', private: 'ส่วนตัว' })[privacy]}</p>
             <p className="text-sm">{opts.youtubeMadeForKids ? 'ทำมาเพื่อเด็ก' : 'ไม่ได้ทำมาเพื่อเด็ก'} · ไม่แจ้งเตือนผู้ติดตาม</p>
-            <p className="text-muted text-sm">ส่งจากแท็บนี้ไป YouTube ทันที กรุณาเปิดแท็บไว้จนส่งครบ</p>
-          </section>
-          {plan.items.map(({ video, upload, errors }) => (
-            <article key={video.id} className="p-4 bg-white rounded-2xl flex gap-3">
+          </section>}
+          {targets.filter((t) => t !== 'youtube').map((t) => <section key={t} className="rounded-2xl p-4 bg-white">
+            <p className="font-semibold flex items-center gap-2"><PlatformLogo platform={t} className="w-6 h-6" />
+              {t === 'facebook' ? 'เพจ ' + (opts.facebookPageName || 'ยังไม่ได้เลือก') : social[t]?.accountName}</p>
+            {t === 'facebook' && <p className="text-sm">เผยแพร่สาธารณะบนเพจ</p>}
+          </section>)}
+          <p className="text-muted text-sm">ส่งจากแท็บนี้ กรุณาเปิดแท็บไว้จนส่งครบ</p>
+          {plan.items.map(({ key, platform, video, upload, errors }) => (
+            <article key={key} className="p-4 bg-white rounded-2xl flex gap-3">
               <video src={video.previewUrl} muted playsInline controls preload="metadata" className="w-28 h-36 rounded-xl bg-ink" />
               <div className="min-w-0 break-words">
-                <h3>{upload.title}</h3>
+                <h3>{PLATFORM_LABELS[platform]}{platform === 'youtube' ? ' · ' + upload.title : ''}</h3>
                 <p className="text-sm text-muted">{video.fileName}</p>
                 <p className="whitespace-pre-wrap">{upload.description}</p>
-                <p className="text-sm font-semibold">{sent.current.has(video.id) ? 'รับแล้ว' :
+                <p className="text-sm font-semibold">{sent.current.has(key) ? 'รับแล้ว' :
                   upload.publishAt ? utcIsoToBangkokParts(upload.publishAt).display : 'ตอนนี้เลย'}</p>
                 {errors.map(msg => <p key={msg} className="text-coral">{msg}</p>)}
               </div>
             </article>
           ))}
         </div>
-        {(error || plan.error) && <p role="alert" className="note note-bad mx-5 mb-3">{error || plan.error}
-          {' '}<a className="underline" href="https://studio.youtube.com/" target="_blank" rel="noreferrer">เปิด Studio</a></p>}
+        {(error || plan.error) && <p role="alert" className="note note-bad mx-5 mb-3">{error || plan.error}</p>}
         <footer className="p-4 bg-white flex gap-3">
           <button className="btn btn-soft" onClick={() => progress ? current.current?.abort() : onClose}>
             {progress ? 'หยุดส่ง' : 'กลับไปแก้ไข'}
@@ -143,7 +175,7 @@ export function PublishConfirmModal({
           {reconnect ? <button className="btn btn-ink flex-1" onClick={onReconnect}>เชื่อมใหม่</button> :
             <button className="btn btn-go flex-1" disabled={!!progress || invalid || blocked} onClick={handleConfirm}>
               {progress || (blocked ? 'หยุดส่งแล้ว' : invalid ? 'ตรวจข้อมูลก่อน' :
-                (isNow ? 'ยืนยันโพสต์ ' : 'ยืนยันตั้งเวลา ') + (plan.items.length - sent.current.size) + ' คลิป')}
+                (isNow ? 'ยืนยันโพสต์ ' : 'ยืนยันตั้งเวลา ') + (plan.items.length - sent.current.size) + ' โพสต์')}
             </button>}
         </footer>
       </div>

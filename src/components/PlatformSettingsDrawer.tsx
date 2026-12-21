@@ -1,4 +1,5 @@
 import { PlatformApiSettings } from './PlatformApiSettings';
+import { SocialLogin, type SocialSession } from './SocialLogin';
 import { X } from 'lucide-react';
 import { useState } from 'react';
 import { PLATFORM_LABELS, type PlatformConnectionDoc, type PlatformId, type VideoAssetDoc } from '../types/autoport';
@@ -12,7 +13,7 @@ const tools = {
 };
 
 export function PlatformSettingsDrawer({ platform, connection, onClose, onConnect, onDisconnect,
-  error, busy, video, caption }: {
+  error, busy, video, caption, session, save }: {
   platform: PlatformId;
   connection?: PlatformConnectionDoc;
   onClose: () => void;
@@ -22,6 +23,8 @@ export function PlatformSettingsDrawer({ platform, connection, onClose, onConnec
   busy: boolean;
   video?: VideoAssetDoc;
   caption: string;
+  session?:SocialSession;
+  save:(s?:SocialSession)=>void;
 }) {
   const [copied, setCopied] = useState('');
   const name = PLATFORM_LABELS[platform];
@@ -51,6 +54,7 @@ export function PlatformSettingsDrawer({ platform, connection, onClose, onConnec
               className="block text-sm underline">จัดการหรือเพิกถอนสิทธิ์ที่ Google</a>
           </>
         )}
+        {platform !== 'youtube' && <SocialLogin key={platform} platform={platform} session={session} save={save}/>}
         <hr className="border-line" />
         <h3 className="text-lg">โพสต์ด้วยตนเอง</h3>
         <p className="text-muted">เปิด {name} ในแท็บใหม่ แล้วเลือกไฟล์และตรวจบัญชีก่อนโพสต์

@@ -124,7 +124,7 @@ export function PlatformCard({
             onClick={() => onConnect(platform)}
             className="btn btn-ink w-full"
           >
-            {connecting ? 'กำลังเชื่อม...' : platform === 'youtube' ? 'เชื่อมผ่าน Google' : 'เปิดเครื่องมือโพสต์'}
+            {connecting ? 'กำลังเชื่อม...' : platform === 'youtube' ? 'เชื่อมผ่าน Google' : 'เชื่อมบัญชี / เครื่องมือโพสต์'}
           </button>
         )}
       </div>

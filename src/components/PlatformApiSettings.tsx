@@ -41,7 +41,7 @@ export function PlatformApiSettings({ platform }: { platform: Exclude<PlatformId
   }
   return <details className="rounded-xl border p-4"><summary className="cursor-pointer font-semibold">ตั้งค่า API สำหรับบัญชีนี้</summary>
     <div className="mt-3 space-y-3">
-      <p className="text-sm">โหมด API จะส่งคีย์ไปเก็บแบบเข้ารหัสที่เซิร์ฟเวอร์ Autoport เมื่อกดบันทึก</p>
+      <p className="text-sm">โหมด API จะส่งคีย์ไปเก็บแบบเข้ารหัสที่เซิร์ฟเวอร์ zautoport เมื่อกดบันทึก</p>
       {ready === false && <p role="status" className="note note-bad">เซิร์ฟเวอร์ยังไม่พร้อมรับคีย์ API ใช้ปุ่มเปิดเครื่องมือโพสต์ด้านบนได้ทันที</p>}
       <p className="text-sm break-all">Callback URL · {window.location.origin}/auth/callback/{platform}</p>
       <fieldset disabled={!ready || busy} className="space-y-2">

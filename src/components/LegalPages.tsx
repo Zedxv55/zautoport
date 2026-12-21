@@ -22,28 +22,34 @@ export function LegalPage({
 
         <article className="sheet p-6 sm:p-8 space-y-5 text-base text-muted leading-relaxed">
           {kind === 'privacy' && <>
-            <h1 className="text-2xl text-ink">ความเป็นส่วนตัวใน Autoport</h1>
-            <p>Autoport ใช้ Firebase Authentication สำหรับยืนยันบัญชี Google หรืออีเมลของคุณ
+            <h1 className="text-2xl text-ink">ความเป็นส่วนตัวใน zautoport</h1>
+            <p>zautoport ใช้ Firebase Authentication สำหรับยืนยันบัญชี Google หรืออีเมลของคุณ
               ข้อมูลบัญชีที่ใช้เข้าสู่ระบบอยู่กับผู้ให้บริการ ส่วนสถานะการเข้าใช้เว็บจำกัดอยู่ในเซสชันของแท็บนี้</p>
             <p>เมื่อเลือกคลิปจากเครื่องหรือ Zbackup วิดีโอ ข้อความ แบบร่าง และประวัติรอบนี้จะอยู่ในหน่วยความจำของแท็บ
               รีเฟรช ปิดแท็บ หรือออกจากระบบเพื่อล้างข้อมูลรอบนี้ ไฟล์ต้นฉบับยังอยู่ที่เดิม</p>
             <p>เมื่อเชื่อม YouTube ระบบขอสิทธิ์อ่านข้อมูลช่องและอัปโหลดวิดีโอจาก Google
               โดยใช้สิทธิ์ชั่วคราวในหน่วยความจำ เมื่อคุณยืนยันจึงส่งคลิป ข้อความ และการตั้งค่าตรงไป YouTube
               รวมถึงกรณีตั้งเวลาเผยแพร่ คลิปจะถูกส่งทันทีและ YouTube เป็นผู้จัดเวลาเผยแพร่</p>
-            <p>ระบบไม่ส่งคลิปใหม่หรือสิทธิ์ YouTube ไปเก็บใน Firebase Storage หรือฐานข้อมูลงานโพสต์ของ Autoport</p>
+            <p>ระบบไม่ส่งคลิปใหม่หรือสิทธิ์ YouTube ไปเก็บใน Firebase Storage หรือฐานข้อมูลงานโพสต์ของ zautoport</p>
+            <p>เมื่อเชื่อม Facebook, Instagram หรือ TikTok ระบบอ่านชื่อบัญชี รหัสบัญชี และเพจที่คุณจัดการ
+              สิทธิ์ถูกเข้ารหัสและเก็บไว้ในแท็บนี้เท่านั้น คลิปส่งตรงจากเบราว์เซอร์ไป Facebook และ TikTok
+              ส่วน Instagram ส่งผ่านเซิร์ฟเวอร์ของเราเป็นชิ้นโดยไม่บันทึกไว้</p>
+            <p>ขอเข้าถึง แก้ไข หรือลบข้อมูลได้ที่
+              <a className="underline" href="https://github.com/Zedxv55/zautoport/issues" target="_blank" rel="noreferrer"> ช่องทางติดต่อผู้ดูแล</a>
+              (หน้าสาธารณะ ห้ามใส่ข้อมูลส่วนตัวหรือรหัสผ่าน)</p>
             <a className="underline" href="https://policies.google.com/privacy" target="_blank" rel="noreferrer">นโยบายความเป็นส่วนตัวของ Google</a>
           </>}
           {kind === 'terms' && <>
             <h1 className="text-2xl text-ink">ข้อกำหนดการใช้งาน</h1>
             <p>เผยแพร่เฉพาะเนื้อหาที่คุณมีสิทธิ์ใช้ ตรวจชื่อช่อง การมองเห็น และการระบุเนื้อหาสำหรับเด็กก่อนยืนยัน
               การรับไฟล์สำเร็จยังต้องผ่านการประมวลผลและการตรวจสอบของแพลตฟอร์ม</p>
-            <p>Autoport ใช้ YouTube API Services เมื่อใช้บริการนี้คุณตกลงปฏิบัติตาม
+            <p>zautoport ใช้ YouTube API Services เมื่อใช้บริการนี้คุณตกลงปฏิบัติตาม
               <a className="underline" href="https://www.youtube.com/t/terms" target="_blank" rel="noreferrer">ข้อกำหนดของ YouTube</a>
-              สำหรับแพลตฟอร์มอื่นให้ยืนยันโพสต์ที่เว็บไซต์ของแพลตฟอร์มนั้น</p>
+              เมื่อโพสต์ไป Facebook, Instagram หรือ TikTok คุณตกลงปฏิบัติตามข้อกำหนดของแพลตฟอร์มนั้น</p>
           </>}
           {kind === 'data-deletion' && <>
             <h1 className="text-2xl text-ink">ล้างข้อมูลและถอนสิทธิ์</h1>
-            <p>ออกจากระบบเพื่อล้างข้อมูลการทำงานในแท็บนี้ การถอดช่องจากแท็บจะล้างสิทธิ์ที่ Autoport ถือไว้
+            <p>ออกจากระบบเพื่อล้างข้อมูลการทำงานในแท็บนี้ การถอดช่องจากแท็บจะล้างสิทธิ์ที่ zautoport ถือไว้
               หากต้องการถอนการอนุญาตจาก Google ให้ไปที่
               <a className="underline" href="https://myaccount.google.com/connections" target="_blank" rel="noreferrer"> การเชื่อมต่อในบัญชี Google</a></p>
             <p>จัดการหรือลบวิดีโอที่อัปโหลดแล้วใน YouTube Studio ต้นฉบับใน Zbackup และข้อมูลที่เคยบันทึกในระบบรุ่นก่อน

@@ -281,7 +281,7 @@ export function useComposer({
       : isUploading
         ? { step: 'clip', text: 'กำลังอัปโหลดคลิป' }
         : activePlatforms.length === 0
-          ? { step: 'platform', text: connections.youtube ? 'เลือกช่อง YouTube' : 'เชื่อม YouTube' }
+          ? { step: 'platform', text: Object.keys(connections).length ? 'เลือกปลายทาง' : 'เชื่อมบัญชีปลายทาง' }
           : missingTitle
             ? { step: 'caption', text: 'ใส่ชื่อคลิป YouTube' }
             : plan.error || isPast

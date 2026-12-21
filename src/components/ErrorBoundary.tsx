@@ -30,7 +30,7 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
-    console.error('Autoport ErrorBoundary:', error, info);
+    console.error('zautoport ErrorBoundary:', error, info);
   }
 
   render() {

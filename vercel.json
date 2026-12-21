@@ -5,6 +5,9 @@
   },
   "rewrites": [
     { "source": "/api/:path*", "destination": "/api" },
-    { "source": "/auth/callback/:platform", "destination": "/api" }
+    { "source": "/auth/callback/:platform", "destination": "/api" },
+    { "source": "/privacy", "destination": "/index.html" },
+    { "source": "/terms", "destination": "/index.html" },
+    { "source": "/data-deletion", "destination": "/index.html" }
   ]
 }

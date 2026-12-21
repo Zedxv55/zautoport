@@ -26,6 +26,7 @@ import {
   type WorkspaceDoc,
 } from '../types/autoport';
 import { LaunchOverlay } from './LaunchOverlay';
+import type { SocialSession } from './SocialLogin';
 import { PlatformSettingsDrawer } from './PlatformSettingsDrawer';
 import { PublishConfirmModal } from './PublishConfirmModal';
 import { Sky, PlaneShape, bangkokMinutes, minutesOf, useNow } from './Sky';
@@ -148,10 +149,12 @@ export function NodeWorkspace({
   const [activePlatforms, setActivePlatforms] = useState<PlatformId[]>(workspace.activePlatforms);
   const [recurringSlots, setRecurringSlots] = useState(workspace.recurringSlots);
 
+  const [remaining, setRemaining] = useState(0);
   const [launched, setLaunched] = useState<{ text: string; platforms: PlatformId[] } | null>(null);
   const isDesktop = useIsDesktop();
   const now = useNow();
 
+  const [social,setSocial]=useState<Partial<Record<PlatformId,SocialSession>>>({});
   const [channel, setChannel] = useState<Channel | null>(null);
   const [connectError, setConnectError] = useState('');
   const request = useRef<AbortController | null>(null);
@@ -159,14 +162,20 @@ export function NodeWorkspace({
     prepareGoogle();
     return () => request.current?.abort();
   }, []);
-  const connections = useMemo<Partial<Record<PlatformId, PlatformConnectionDoc>>>(() => (
-    channel ? { youtube: {
+  const connections = useMemo<Partial<Record<PlatformId, PlatformConnectionDoc>>>(() => ({
+    ...Object.fromEntries(Object.entries(social).filter(([, s]) => s && s.expires > Date.now()).map(([platform, s]) => [platform, {
+      ownerId: uid, platform: platform as PlatformId, status: 'connected', hasCredentials: true,
+      accountId: s!.accountId, accountName: s!.accountName, accountAvatar: s!.accountAvatar,
+      maskedClientId: '', pages: s!.pages, selectedPageId: s!.selectedPageId, creatorInfo: s!.creatorInfo,
+      tokenExpiresAt: new Date(s!.expires).toISOString(), lastError: '',
+    } satisfies PlatformConnectionDoc])),
+    ...(channel ? { youtube: {
       ownerId: uid, platform: 'youtube', status: 'connected', hasCredentials: true,
       accountId: channel.id, accountName: channel.name, accountAvatar: channel.avatar,
       maskedClientId: '', pages: [], selectedPageId: '', creatorInfo: {},
       tokenExpiresAt: new Date(channel.expires).toISOString(), lastError: '',
-    }} : {}
-  ), [channel, uid]);
+    } satisfies PlatformConnectionDoc } : {}),
+  }), [channel, social, uid]);
 
   const composer = useComposer({
     uid,
@@ -183,8 +192,9 @@ export function NodeWorkspace({
     if (connectingPlatform) return;
     request.current?.abort();
     setChannel(null);
-    setActivePlatforms([]);
-    onSaveWorkspace({ activePlatforms: [] });
+    const others = activePlatforms.filter((p) => p !== 'youtube');
+    setActivePlatforms(others);
+    onSaveWorkspace({ activePlatforms: others });
     const controller = request.current = new AbortController();
     setConnectingPlatform(platform);
     setConnectError('');
@@ -192,8 +202,8 @@ export function NodeWorkspace({
       const next = await authorizeChannel(controller.signal);
       if (controller.signal.aborted) return;
       setChannel(next);
-      setActivePlatforms(['youtube']);
-      onSaveWorkspace({ activePlatforms: ['youtube'] });
+      setActivePlatforms([...others, 'youtube']);
+      onSaveWorkspace({ activePlatforms: [...others, 'youtube'] });
       setSettingsPlatform(null);
       onNotify({ type: 'success', text: 'เชื่อมช่อง ' + next.name + ' ในแท็บนี้แล้ว' });
     } catch (err) {
@@ -206,13 +216,26 @@ export function NodeWorkspace({
     }
   };
 
+  const removeActive = (platform: PlatformId) => setActivePlatforms((prev) => {
+    const next = prev.filter((p) => p !== platform);
+    onSaveWorkspace({ activePlatforms: next });
+    return next;
+  });
+
+  const saveSocial = (platform: PlatformId, session?: SocialSession) => {
+    setSocial((prev) => ({ ...prev, [platform]: session }));
+    if (!session) return removeActive(platform);
+    const next = [...activePlatforms.filter((p) => p !== platform), platform];
+    setActivePlatforms(next);
+    onSaveWorkspace({ activePlatforms: next });
+  };
+
   const disconnect = () => {
     request.current?.abort();
     setChannel(null);
     setConnectingPlatform(null);
     setConnectError('');
-    setActivePlatforms([]);
-    onSaveWorkspace({ activePlatforms: [] });
+    removeActive('youtube');
     setSettingsPlatform(null);
   };
   useEffect(() => {
@@ -226,6 +249,12 @@ export function NodeWorkspace({
     }, Math.max(0, channel.expires - Date.now()));
     return () => clearTimeout(timer);
   }, [channel, pendingSubmission]);
+
+  const badge = remaining || composer.selected.length;
+  useEffect(() => {
+    document.title = badge ? '(' + badge + ') zautoport' : 'zautoport';
+    return () => { document.title = 'zautoport'; };
+  }, [badge]);
 
   const handleChangeRecurringSlots = useCallback(
     (nextSlots: WorkspaceDoc['recurringSlots']) => {
@@ -255,8 +284,9 @@ export function NodeWorkspace({
       return;
     }
     if (next.step === 'platform') {
-      if (!channel) void handleConnect('youtube');
-      else handleTogglePlatform('youtube');
+      const ready = PLATFORM_ORDER.find((p) => connections[p]);
+      if (ready) handleTogglePlatform(ready);
+      else void handleConnect('youtube');
       return;
     }
     composer.setStep(next.step);
@@ -295,7 +325,8 @@ export function NodeWorkspace({
     onConnect: handleConnect,
     onToggle: handleTogglePlatform,
     onOpenSettings: setSettingsPlatform,
-    onSelectFacebookPage: () => {},
+    onSelectFacebookPage: (pageId: string) =>
+      setSocial((prev) => prev.facebook ? { ...prev, facebook: { ...prev.facebook, selectedPageId: pageId } } : prev),
   });
 
   const flowNodes: AnyFlowNode[] = [
@@ -491,14 +522,18 @@ export function NodeWorkspace({
           onClose={() => setSettingsPlatform(null)}
           onConnect={handleConnect}
           onDisconnect={disconnect}
+          session={social[settingsPlatform]} save={(s) => saveSocial(settingsPlatform, s)}
           caption={composer.globalContent.caption}
           video={composer.selected[0]}
         />
       )}
 
       {/* Pre-Publish Confirmation Summary Modal */}
-      {pendingSubmission && channel && <PublishConfirmModal
+      {pendingSubmission && <PublishConfirmModal
         channel={channel}
+        social={social}
+        targets={activePlatforms.filter((p) => connections[p])}
+        onRemaining={setRemaining}
         onUploaded={onUploaded}
         onSent={composer.clearSent}
         onReconnect={() => { setPendingSubmission(null); disconnect(); setSettingsPlatform("youtube"); }}

@@ -1,4 +1,6 @@
+import { registerBrowserConnect } from './server/browserConnect.ts';
 import 'dotenv/config';
+import { registerSocialPost } from './server/socialPost.ts';
 import path from 'node:path';
 import express, { type Request, type Response } from 'express';
 import cookieParser from 'cookie-parser';
@@ -29,6 +31,8 @@ const app = express();
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '256kb' }));
 app.use(cookieParser());
+registerBrowserConnect(app);
+registerSocialPost(app);
 
 const STATE_COOKIE_BASE = {
   httpOnly: true,

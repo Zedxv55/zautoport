@@ -47,7 +47,7 @@ test('YouTube validation passes with valid title and video', () => {
     {
       caption: 'คำอธิบายคลิป',
       hashtags: '#vlog',
-      youtubeTitle: 'รีวิวระบบ Autoport',
+      youtubeTitle: 'รีวิวระบบ zautoport',
       platformOptions: { youtubePrivacy: 'unlisted', youtubeMadeForKids: false },
     },
   );

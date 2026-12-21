@@ -31,7 +31,7 @@ async function apiError(res: Response): Promise<YouTubeError> {
     return new YouTubeError('กรุณาเชื่อม YouTube อีกครั้งและอนุญาตให้อ่านช่องและอัปโหลดวิดีโอ', true);
   }
   if (reason === 'accessNotConfigured' || reason === 'SERVICE_DISABLED') {
-    return new YouTubeError('โปรเจกต์ Google ของ Autoport ยังไม่ได้เปิด YouTube Data API v3');
+    return new YouTubeError('โปรเจกต์ Google ของ zautoport ยังไม่ได้เปิด YouTube Data API v3');
   }
   if (['quotaExceeded', 'dailyLimitExceeded', 'uploadLimitExceeded'].includes(reason)) {
     return new YouTubeError('ถึงขีดจำกัดการอัปโหลดของ YouTube แล้ว ลองใหม่ภายหลัง');
