@@ -71,7 +71,7 @@ export function registerSocialPost(app: Express) {
     return { token };
   });
 
-  const graph = 'https://graph.instagram.com/v22.0/';
+  const graph = 'https://graph.facebook.com/v22.0/';
   route('start', 'instagram', async (s, req) => {
     const data = await call(graph + encodeURIComponent(s.accountId) + '/media', json(s.token, {
       media_type: 'REELS', upload_type: 'resumable', share_to_feed: true,

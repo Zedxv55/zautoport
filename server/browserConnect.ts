@@ -3,12 +3,15 @@ import type { Express } from 'express';
 import { encryptSecret, decryptSecret } from './crypto.ts';
 import { verifyFirebaseBearerToken } from './firebaseAdmin.ts';
 import { buildAuthorizeUrl, exchangeCodeAndFetchProfile, generatePkcePair } from './oauth.ts';
+import { exchangeInstagramCode, instagramAuthorizeUrl } from './instagramViaFacebook.ts';
 
 export const providers = ['facebook','instagram','tiktok'] as const;
 type Provider = typeof providers[number];
 function valid(p: string): p is Provider { return providers.some(name => name === p); }
+const instagramConfig = () => process.env.AUTOPORT_INSTAGRAM_CONFIG_ID?.trim();
 export function providerKeys(p: Provider) {
-  const prefix = 'AUTOPORT_' + p.toUpperCase();
+  // Instagram signs in through the Facebook app.
+  const prefix = 'AUTOPORT_' + (p === 'instagram' && instagramConfig() ? 'FACEBOOK' : p.toUpperCase());
   const id = process.env[prefix + '_CLIENT_ID']?.trim();
   const secret = process.env[prefix + '_CLIENT_SECRET']?.trim();
   return id && secret && process.env.ENCRYPTION_KEY ? {id,secret} : undefined;
@@ -34,7 +37,8 @@ export function registerBrowserConnect(app: Express) {
         const pkce = p === 'tiktok' ? generatePkcePair() : undefined;
         const ticket = encryptSecret(JSON.stringify({state,p,uid,expires:Date.now()+600000,verifier:pkce?.codeVerifier}));
         res.cookie(cookie,ticket,{...opts,maxAge:600000});
-        const url = new URL(buildAuthorizeUrl(p,keys.id,state,pkce?.codeChallenge));
+        const igConfig = p === 'instagram' ? instagramConfig() : undefined;
+        const url = new URL(igConfig ? instagramAuthorizeUrl(keys.id,igConfig,state) : buildAuthorizeUrl(p,keys.id,state,pkce?.codeChallenge));
         // Facebook Login for Business takes its permissions from a saved configuration, not from scope.
         const configId = process.env.AUTOPORT_FACEBOOK_CONFIG_ID?.trim();
         if (p === 'facebook' && configId) { url.searchParams.delete('scope'); url.searchParams.set('config_id', configId); }
@@ -44,7 +48,9 @@ export function registerBrowserConnect(app: Express) {
       const ticket = JSON.parse(decryptSecret(req.cookies[cookie] || ''));
       if (ticket.uid !== uid || ticket.p !== p || ticket.expires <= Date.now() || ticket.state !== req.body.state || typeof req.body.code !== 'string' || !req.body.code) throw Error();
       res.clearCookie(cookie,opts);
-      const result = await exchangeCodeAndFetchProfile(p,req.body.code,keys.id,keys.secret,ticket.verifier);
+      const result = p === 'instagram' && instagramConfig()
+        ? await exchangeInstagramCode(req.body.code,keys.id,keys.secret)
+        : await exchangeCodeAndFetchProfile(p,req.body.code,keys.id,keys.secret,ticket.verifier);
       if (!result.accountId) throw Error();
       const session = encryptSecret(JSON.stringify({uid,p,expires:result.expiresAtMs,token:result.accessToken,accountId:result.accountId,pageTokens:result.pageTokens}));
       res.json({session,accountName:result.accountName,accountId:result.accountId,accountAvatar:result.accountAvatar,expires:result.expiresAtMs,
