@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import { AlertTriangle, CalendarClock, CheckCircle2, Clapperboard, Info, LogOut, X } from 'lucide-react';
 import { auth } from './lib/firebase';
+import { isAdmin as checkAdmin } from './lib/adminApi';
 import { AuthScreen, EmailVerificationGate, type LegalPageKind } from './components/AuthScreen';
 import { AutoportLogo } from './components/AutoportLogo';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -40,6 +41,7 @@ function createDefaultWorkspace(uid: string): WorkspaceDoc {
 const loadWorkspace = () => import('./components/NodeWorkspace');
 const NodeWorkspace = lazy(() => loadWorkspace().then(m => ({ default: m.NodeWorkspace })));
 const QueueHistoryView = lazy(() => import('./components/QueueHistoryView').then(m => ({ default: m.QueueHistoryView })));
+const AdminPage = lazy(() => import('./components/AdminPage').then(m => ({ default: m.AdminPage })));
 const LegalPage = lazy(() => import('./components/LegalPages').then(m => ({ default: m.LegalPage })));
 
 function getInitialLegalRoute(): LegalPageKind | null {
@@ -83,7 +85,7 @@ function AutoportApp() {
   const [user, setUser] = useState<User | null>(null);
   const [emailVerifiedTick, setEmailVerifiedTick] = useState(0);
 
-  const [activeTab, setActiveTab] = useState<'canvas' | 'queue'>('canvas');
+  const [activeTab, setActiveTab] = useState<'canvas' | 'queue' | 'admin'>('canvas');
   const [legalPage, setLegalPage] = useState<LegalPageKind | null>(getInitialLegalRoute);
 
   const [workspace, setWorkspace] = useState<WorkspaceDoc | null>(null);
@@ -121,6 +123,16 @@ function AutoportApp() {
     if (user && user.uid === job.ownerId && auth.currentUser?.uid === user.uid) {
       setJobs(prev => prev.some(j => j.id === job.id) ? prev : [job, ...prev]);
     }
+  }, [user]);
+
+  // Only decides whether the "แก้ไข" button shows. The server checks the email again on every admin call.
+  const [isAdmin, setIsAdmin] = useState(false);
+  useEffect(() => {
+    setIsAdmin(false);
+    if (!user?.emailVerified) return;
+    let dead = false;
+    void checkAdmin().then(yes => { if (!dead) setIsAdmin(yes); });
+    return () => { dead = true; };
   }, [user]);
 
   // While someone is on the login page, fetch the canvas code in the background so signing in feels instant.
@@ -226,6 +238,18 @@ function AutoportApp() {
           <span className="hidden lg:block px-1.5 font-semibold text-[15px] truncate max-w-[150px]">
             {user.displayName || user.email}
           </span>
+          {isAdmin && (
+            <button
+              type="button"
+              aria-current={activeTab === 'admin' ? 'page' : undefined}
+              onClick={() => setActiveTab(activeTab === 'admin' ? 'canvas' : 'admin')}
+              className={`min-h-11 px-4 rounded-xl font-display text-[15px] transition-colors ${
+                activeTab === 'admin' ? 'bg-ink text-white' : 'bg-sun text-ink hover:brightness-95'
+              }`}
+            >
+              แก้ไข
+            </button>
+          )}
           <button
             type="button"
             aria-label="ออกจากระบบ"
@@ -282,6 +306,11 @@ function AutoportApp() {
           </div>
         )}
       </div>
+      {activeTab === 'admin' && isAdmin && (
+        <Suspense fallback={<div role="status" aria-label="กำลังโหลด" className="flex-1 bg-ink pt-[92px]"><div className="max-w-4xl mx-auto p-6"><div className="h-40 rounded-3xl bg-white/10 animate-pulse" /></div></div>}>
+          <AdminPage onBack={() => setActiveTab('canvas')} />
+        </Suspense>
+      )}
       {activeTab === 'queue' && (
         <Suspense fallback={<div role="status" aria-label="กำลังโหลด" className="flex-1 bg-ink pt-[92px]"><div className="max-w-5xl mx-auto p-6 space-y-3">{[0, 1, 2].map(i => <div key={i} className="h-16 rounded-2xl bg-white/10 animate-pulse" />)}</div></div>}>
           <QueueHistoryView

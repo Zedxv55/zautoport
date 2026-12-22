@@ -23,18 +23,32 @@ export interface Job {
 }
 
 export const LIMITS = { file: 1024 ** 3, perUser: 3 * 1024 ** 3, total: 8 * 1024 ** 3, instagram: 300 * 1024 ** 2 };
+export type Limits = Pick<typeof LIMITS, 'file' | 'perUser' | 'total'>;
+
+let limitsCache: { at: number; value: Limits } | undefined;
+export const clearLimitsCache = () => { limitsCache = undefined; };
+/** The caps in force: the admin's saved numbers, or the defaults. Re-read every 30 s. */
+export async function currentLimits(store: Store): Promise<Limits> {
+  if (limitsCache && Date.now() - limitsCache.at < 30000) return limitsCache.value;
+  const saved = await store.get('settings/limits.json').then(t => (t ? JSON.parse(t) : {}), () => ({}));
+  const num = (v: unknown, d: number) => (Number.isFinite(v) && (v as number) > 0 ? (v as number) : d);
+  const value = { file: num(saved.file, LIMITS.file), perUser: num(saved.perUser, LIMITS.perUser), total: num(saved.total, LIMITS.total) };
+  limitsCache = { at: Date.now(), value };
+  return value;
+}
+const gb = (bytes: number) => Math.round(bytes / 1024 ** 3 * 100) / 100 + ' GB';
 const VIDEO_TYPES = ['video/mp4', 'video/quicktime', 'video/webm'];
-const clipKey = (uid: string, id: string) => `clips/${uid}/${id}`;
-const jobKey = (uid: string, id: string) => `jobs/${uid}/${id}.json`;
-const doneKey = (uid: string, id: string) => `done/${uid}/${id}.json`;
+export const clipKey = (uid: string, id: string) => `clips/${uid}/${id}`;
+export const jobKey = (uid: string, id: string) => `jobs/${uid}/${id}.json`;
+export const doneKey = (uid: string, id: string) => `done/${uid}/${id}.json`;
 const safe = (nodeKey: string) => nodeKey.replace(/[^a-z0-9]/gi, '_');
-const accountKey = (uid: string, nodeKey: string) => `accounts/${uid}/${safe(nodeKey)}.json`;
+export const accountKey = (uid: string, nodeKey: string) => `accounts/${uid}/${safe(nodeKey)}.json`;
 
 export const adminEmails = (env: NodeJS.ProcessEnv = process.env) =>
   (env.ADMIN_EMAILS || '').split(/[,\s]+/).map(e => e.trim().toLowerCase()).filter(Boolean);
 
 type Account = { session: string; platform: string; nodeKey: string; updatedAt: number };
-const readJson = async <T,>(store: Store, key: string) => {
+export const readJson = async <T,>(store: Store, key: string) => {
   const text = await store.get(key);
   return text ? JSON.parse(text) as T : null;
 };
@@ -64,7 +78,7 @@ async function liveSession(store: Store, job: Job): Promise<Session> {
   throw new Problem('สิทธิ์บัญชีหมดอายุ กรุณาเชื่อมใหม่แล้วตั้งคิวอีกครั้ง');
 }
 
-const finish = async (store: Store, job: Job) => {
+export const finish = async (store: Store, job: Job) => {
   job.updatedAt = Date.now();
   await store.put(doneKey(job.uid, job.id), JSON.stringify(job));
   await store.delete(jobKey(job.uid, job.id));
@@ -176,7 +190,7 @@ const view = (j: Job) => ({
 });
 
 export function registerServerQueue(app: Express, getStore: () => Store | undefined = () => { const c = r2ConfigFromEnv(); return c ? r2Store(c) : undefined; }) {
-  const gate = async (req: Request, res: Response): Promise<{ uid: string; store: Store } | undefined> => {
+  const gate = async (req: Request, res: Response): Promise<{ uid: string; email?: string; store: Store } | undefined> => {
     res.set('Cache-Control', 'no-store');
     let token;
     try { token = await verifyFirebaseBearerToken(req.headers.authorization); }
@@ -186,9 +200,9 @@ export function registerServerQueue(app: Express, getStore: () => Store | undefi
     if (req.path === '/api/queue/status') { res.json({ enabled: !!store && admin }); return; }
     if (!store) { res.status(503).json({ error: 'เซิร์ฟเวอร์ยังไม่ได้เปิดที่เก็บคลิป' }); return; }
     if (!admin) { res.status(403).json({ error: 'ที่เก็บคลิปบนเซิร์ฟเวอร์ใช้ได้เฉพาะผู้ดูแล' }); return; }
-    return { uid: token.uid, store };
+    return { uid: token.uid, email: token.email, store };
   };
-  const guard = (run: (ctx: { uid: string; store: Store }, req: Request) => Promise<object>) => async (req: Request, res: Response) => {
+  const guard = (run: (ctx: { uid: string; email?: string; store: Store }, req: Request) => Promise<object>) => async (req: Request, res: Response) => {
     const ctx = await gate(req, res);
     if (!ctx) return;
     try { res.json(await run(ctx, req)); }
@@ -200,15 +214,17 @@ export function registerServerQueue(app: Express, getStore: () => Store | undefi
 
   app.post('/api/queue/status', async (req, res) => { await gate(req, res); });
 
-  app.post('/api/queue/upload-url', guard(async ({ uid, store }, req) => {
+  app.post('/api/queue/upload-url', guard(async ({ uid, email, store }, req) => {
     const size = Number(req.body?.size);
     const mime = String(req.body?.mimeType || '');
-    if (!Number.isSafeInteger(size) || size <= 0 || size > LIMITS.file) throw new Problem('คลิปต้องไม่ว่างและไม่เกิน 1 GB');
+    const limits = await currentLimits(store);
+    if (!Number.isSafeInteger(size) || size <= 0 || size > limits.file) throw new Problem('คลิปต้องไม่ว่างและไม่เกิน ' + gb(limits.file));
     if (!VIDEO_TYPES.includes(mime)) throw new Problem('รองรับ MP4, MOV และ WebM');
     const all = await store.list('clips/');
     const mine = all.filter(o => o.key.startsWith(`clips/${uid}/`)).reduce((n, o) => n + o.size, 0);
-    if (mine + size > LIMITS.perUser) throw new Problem('ที่เก็บของคุณเต็ม (สูงสุด 3 GB) รอให้คลิปในคิวโพสต์ก่อน');
-    if (all.reduce((n, o) => n + o.size, 0) + size > LIMITS.total) throw new Problem('ที่เก็บของเซิร์ฟเวอร์เต็ม ลองใหม่ภายหลัง');
+    if (mine + size > limits.perUser) throw new Problem('ที่เก็บของคุณเต็ม (สูงสุด ' + gb(limits.perUser) + ') รอให้คลิปในคิวโพสต์ก่อน');
+    if (all.reduce((n, o) => n + o.size, 0) + size > limits.total) throw new Problem('ที่เก็บของเซิร์ฟเวอร์เต็ม ลองใหม่ภายหลัง');
+    if (email) await store.put(`users/${uid}.json`, JSON.stringify({ email, at: Date.now() })); // lets the admin page show who owns what
     const id = randomUUID().replace(/-/g, '');
     return { id, url: await store.presignPut(clipKey(uid, id), 3600) };
   }));
