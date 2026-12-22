@@ -250,10 +250,18 @@ export function NodeWorkspace({
   }, [nodeKeys, activePlatforms, connections]);
 
   const queue = useAutoQueue({ uid, social, onJob: onUploaded, onJobUpdate, onNotify });
+  const jobsNow = useRef(jobs);
+  jobsNow.current = jobs;
   const serverQueue = useServerQueue(uid, onUploaded, onJobUpdate);
   useEffect(() => onQueueControls((jobId: string) => {
     if (!jobId.startsWith('s-')) return queue.cancel(jobId);
-    void cancelServerJob(jobId.slice(2)).then(() => onJobUpdate(jobId, { status: 'cancelled', errorMessage: '' }), (e) => onNotify({ type: 'error', text: (e as Error).message }));
+    // Show it cancelled at once, and put it back if the server says no.
+    const before = jobsNow.current.find(j => j.id === jobId);
+    onJobUpdate(jobId, { status: 'cancelled', errorMessage: '' });
+    void cancelServerJob(jobId.slice(2)).catch((e) => {
+      if (before) onJobUpdate(jobId, { status: before.status, errorMessage: before.errorMessage });
+      onNotify({ type: 'error', text: (e as Error).message });
+    });
   }), [onQueueControls, queue.cancel, onJobUpdate, onNotify]);
 
   const composer = useComposer({
