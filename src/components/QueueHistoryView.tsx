@@ -138,7 +138,8 @@ export function QueueHistoryView({
       lastDay = day;
       const preview = previewOf(job.videoId);
       return (
-        <li key={job.id}>
+        // Rows far off screen are skipped by the browser until they scroll near (stands in for a full virtual list).
+        <li key={job.id} className="[content-visibility:auto] [contain-intrinsic-size:auto_72px]">
           {showDay && <p className="px-4 pt-4 pb-1.5 font-display text-sun">{day}</p>}
           <div className="grid grid-cols-[auto_1fr] md:grid-cols-[auto_1fr_150px_auto] items-center gap-x-4 gap-y-3 px-4 py-3 border-t border-white/10">
             <Flaps text={bkk.time || '--:--'} size="sm" />
