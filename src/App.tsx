@@ -1,13 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import { AlertTriangle, CalendarClock, CheckCircle2, Clapperboard, Info, LogOut, X } from 'lucide-react';
 import { auth } from './lib/firebase';
 import { AuthScreen, EmailVerificationGate, type LegalPageKind } from './components/AuthScreen';
 import { AutoportLogo } from './components/AutoportLogo';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { LegalPage } from './components/LegalPages';
-import { NodeWorkspace } from './components/NodeWorkspace';
-import { QueueHistoryView } from './components/QueueHistoryView';
 import { PlaneIcon, Sky, bangkokMinutes } from './components/Sky';
 import type {
   PostJobDoc,
@@ -39,12 +36,35 @@ function createDefaultWorkspace(uid: string): WorkspaceDoc {
   };
 }
 
+// Big screens load on demand, so the login page does not wait for the node canvas (about a quarter of the code).
+const loadWorkspace = () => import('./components/NodeWorkspace');
+const NodeWorkspace = lazy(() => loadWorkspace().then(m => ({ default: m.NodeWorkspace })));
+const QueueHistoryView = lazy(() => import('./components/QueueHistoryView').then(m => ({ default: m.QueueHistoryView })));
+const LegalPage = lazy(() => import('./components/LegalPages').then(m => ({ default: m.LegalPage })));
+
 function getInitialLegalRoute(): LegalPageKind | null {
   const path = window.location.pathname;
   if (path === '/privacy') return 'privacy';
   if (path === '/terms') return 'terms';
   if (path === '/data-deletion') return 'data-deletion';
   return null;
+}
+
+/** Grey shapes where the canvas will appear, so the page does not jump when it loads. */
+function WorkspaceSkeleton() {
+  const block = 'rounded-3xl bg-white/60 animate-pulse';
+  return (
+    <Sky minutes={bangkokMinutes()} className="relative flex-1 min-h-0 min-w-0 w-full" >
+      <div role="status" aria-label="กำลังโหลด" className="absolute inset-0 flex gap-4 p-4 pt-[100px]">
+        <div className="hidden lg:flex flex-1 items-center justify-between gap-6">
+          <div className="space-y-6"><div className={block + ' w-[270px] h-36'} /><div className={block + ' w-[270px] h-36'} /></div>
+          <div className={block + ' w-[470px] h-[420px]'} />
+          <div className="space-y-6"><div className={block + ' w-[270px] h-36'} /><div className={block + ' w-[270px] h-36'} /></div>
+        </div>
+        <div className="flex-1 lg:flex-none lg:w-[350px] space-y-4"><div className={block + ' h-64'} /><div className={block + ' h-40'} /></div>
+      </div>
+    </Sky>
+  );
 }
 
 function LoadingSky() {
@@ -103,6 +123,13 @@ function AutoportApp() {
     }
   }, [user]);
 
+  // While someone is on the login page, fetch the canvas code in the background so signing in feels instant.
+  useEffect(() => {
+    if (!authReady || user) return;
+    const idle = window.requestIdleCallback ?? ((fn: () => void) => window.setTimeout(fn, 2500));
+    idle(() => { void loadWorkspace(); });
+  }, [authReady, user]);
+
   const updateJob = useCallback((id: string, patch: Partial<PostJobDoc>) => {
     setJobs(prev => prev.map(j => j.id === id ? { ...j, ...patch } : j));
   }, []);
@@ -111,15 +138,17 @@ function AutoportApp() {
 
   if (legalPage) {
     return (
-      <LegalPage
-        kind={legalPage}
-        onBack={() => {
-          setLegalPage(null);
-          if (window.location.pathname !== '/') {
-            window.history.pushState({}, '', '/');
-          }
-        }}
-      />
+      <Suspense fallback={<LoadingSky />}>
+        <LegalPage
+          kind={legalPage}
+          onBack={() => {
+            setLegalPage(null);
+            if (window.location.pathname !== '/') {
+              window.history.pushState({}, '', '/');
+            }
+          }}
+        />
+      </Suspense>
     );
   }
 
@@ -231,6 +260,7 @@ function AutoportApp() {
       {/* คงหน้าโพสต์ไว้ตลอด งานที่กรอกค้างจึงไม่หายตอนสลับไปดูคิว */}
       <div className={activeTab === 'canvas' ? 'flex flex-1 min-h-0' : 'hidden'}>
         {workspace ? (
+          <Suspense fallback={<WorkspaceSkeleton />}>
           <NodeWorkspace
             uid={user.uid}
             workspace={workspace}
@@ -245,6 +275,7 @@ function AutoportApp() {
             onNotify={showToast}
             onNavigateQueue={() => setActiveTab('queue')}
           />
+          </Suspense>
         ) : (
           <div className="flex-1">
             <LoadingSky />
@@ -252,12 +283,14 @@ function AutoportApp() {
         )}
       </div>
       {activeTab === 'queue' && (
-        <QueueHistoryView
-          jobs={jobs}
-          videos={videos}
-          onCompose={() => setActiveTab('canvas')}
-          onCancel={(id) => cancelQueued.current(id)}
-        />
+        <Suspense fallback={<div role="status" aria-label="กำลังโหลด" className="flex-1 bg-ink pt-[92px]"><div className="max-w-5xl mx-auto p-6 space-y-3">{[0, 1, 2].map(i => <div key={i} className="h-16 rounded-2xl bg-white/10 animate-pulse" />)}</div></div>}>
+          <QueueHistoryView
+            jobs={jobs}
+            videos={videos}
+            onCompose={() => setActiveTab('canvas')}
+            onCancel={(id) => cancelQueued.current(id)}
+          />
+        </Suspense>
       )}
     </div>
   );
