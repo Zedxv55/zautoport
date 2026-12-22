@@ -47,7 +47,13 @@ export function registerAdmin(app: Express, getStore: () => Store | undefined = 
     const [clips, jobs, done, accounts, users] = await Promise.all(['clips/', 'jobs/', 'done/', 'accounts/', 'users/'].map(p => store.list(p)));
     const rows = new Map<string, { uid: string; bytes: number; clips: number; waiting: number; finished: number; accounts: number }>();
     const row = (uid: string) => { if (!rows.has(uid)) rows.set(uid, { uid, bytes: 0, clips: 0, waiting: 0, finished: 0, accounts: 0 }); return rows.get(uid)!; };
-    for (const o of clips) { const r = row(uidOf(o.key)); r.bytes += o.size; r.clips += 1; }
+    const waitingIds = new Set(jobs.map(o => o.key.replace(/^jobs\//, '').replace(/\.json$/, '')));
+    const split = { waitingClips: 0, waitingBytes: 0, orphanClips: 0, orphanBytes: 0 };
+    for (const o of clips) {
+      const r = row(uidOf(o.key)); r.bytes += o.size; r.clips += 1;
+      if (waitingIds.has(o.key.replace(/^clips\//, ''))) { split.waitingClips += 1; split.waitingBytes += o.size; }
+      else { split.orphanClips += 1; split.orphanBytes += o.size; }
+    }
     for (const o of jobs) row(uidOf(o.key)).waiting += 1;
     for (const o of done) row(uidOf(o.key)).finished += 1;
     for (const o of accounts) row(uidOf(o.key)).accounts += 1;
@@ -59,7 +65,7 @@ export function registerAdmin(app: Express, getStore: () => Store | undefined = 
       services,
       queue: { cronSeenAt: seen?.at ?? null, running: !!lock && lock.until > Date.now(), waiting: jobs.length, finished: done.length, accounts: accounts.length },
       storage: {
-        clipBytes: clips.reduce((n, o) => n + o.size, 0), clipCount: clips.length,
+        clipBytes: clips.reduce((n, o) => n + o.size, 0), clipCount: clips.length, ...split,
         freeTierBytes: 10 * 1024 ** 3, limits: await currentLimits(store), defaults: { file: LIMITS.file, perUser: LIMITS.perUser, total: LIMITS.total },
         users: [...rows.values()].map(r => ({ ...r, email: emails[r.uid] || '' })).sort((a, b) => b.bytes - a.bytes),
       },
@@ -78,6 +84,42 @@ export function registerAdmin(app: Express, getStore: () => Store | undefined = 
     await s.put('settings/limits.json', JSON.stringify(next));
     clearLimitsCache();
     return { limits: next };
+  }));
+
+  // Moving clips to Zbackup. The page asks for a plan (download links), carries each clip to the Zbackup tab,
+  // and only after that tab says "stored" does it ask us to free the clip here. Nothing is deleted before that.
+  app.post('/api/admin/archive/plan', guard(async ({ store }, req) => {
+    const s = needStore(store);
+    const scope = req.body?.scope === 'all' ? 'all' : 'orphans';
+    const items: Json[] = [];
+    for (const o of (await s.list('clips/')).slice(0, 300)) {
+      const [, uid, id] = o.key.split('/');
+      const job = await readJson<Job>(s, jobKey(uid, id));
+      if (job?.status === 'working') continue; // being posted right now
+      if (job && scope !== 'all') continue;
+      items.push({
+        uid, id, size: o.size, url: await s.presignGet(o.key, 6 * 3600),
+        name: job?.fileName || 'clip-' + id.slice(0, 8) + '.mp4', mimeType: job?.mimeType || 'video/mp4',
+        createdAt: job?.createdAt || o.lastModified,
+        job: job ? { platform: job.platform, nodeKey: job.nodeKey, caption: job.caption, options: job.options, dueAt: job.dueAt, status: job.status } : null,
+      });
+    }
+    return { items };
+  }));
+
+  app.post('/api/admin/archive/confirm', guard(async ({ store }, req) => {
+    const s = needStore(store);
+    const uid = String(req.body?.uid || '');
+    const id = String(req.body?.id || '');
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(uid) || !/^[a-f0-9]{32}$/.test(id)) throw new Error('รหัสไม่ถูกต้อง');
+    const head = await s.head(clipKey(uid, id));
+    if (!head) return { freed: 0 };
+    if (head.size !== Number(req.body?.size)) throw new Error('ขนาดไฟล์ที่ Zbackup เก็บไม่ตรงกับต้นฉบับ จึงยังไม่ลบ');
+    const job = await readJson<Job>(s, jobKey(uid, id));
+    if (job?.status === 'working') throw new Error('คลิปนี้กำลังถูกโพสต์อยู่');
+    if (job) { job.status = 'cancelled'; job.error = 'ย้ายคลิปไป Zbackup แล้ว (รายละเอียดเก็บเป็นไฟล์ .json คู่กัน)'; await finish(s, job); }
+    else await s.delete(clipKey(uid, id));
+    return { freed: head.size };
   }));
 
   // Deleting. `scope` says how far it reaches; the page asks the admin to confirm first.

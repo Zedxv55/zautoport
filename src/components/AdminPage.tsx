@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { deleteData, getOverview, saveLimits, type AdminOverview, type DeleteAction } from '../lib/adminApi';
+import { openZbackup, runArchive } from '../lib/archive';
 
 const GB = 1024 ** 3;
 const gb = (bytes: number) => (bytes / GB).toFixed(bytes < GB / 10 ? 3 : 2) + ' GB';
@@ -54,6 +55,27 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
   const [confirm, setConfirm] = useState<{ action: DeleteAction; uid?: string; who?: string } | null>(null);
   const [limits, setLimits] = useState({ file: '1', perUser: '3', total: '8' });
   const [now, setNow] = useState(() => Date.now());
+  const [move, setMove] = useState<{ running: boolean; status: string; lines: string[] } | null>(null);
+  const [moveAsk, setMoveAsk] = useState(false);
+  const moveAbort = useRef<AbortController | null>(null);
+
+  // Must run straight from a click so the browser lets the Zbackup tab open.
+  const startMove = (scope: 'orphans' | 'all') => {
+    const w = openZbackup();
+    if (!w) { setError('เปิดแท็บ Zbackup ไม่ได้ ตรวจว่าอนุญาตป๊อปอัปของเว็บนี้แล้ว'); return; }
+    const controller = moveAbort.current = new AbortController();
+    setError(''); setNote('');
+    setMove({ running: true, status: 'กำลังเริ่ม…', lines: [] });
+    const log = (line: string) => setMove(m => m && { ...m, lines: [...m.lines.slice(-30), line] });
+    void runArchive(w, scope, {
+      status: (status) => setMove(m => m && { ...m, status }),
+      stored: (item) => log('✓ ' + item.name + ' (' + gb(item.size) + ')'),
+      failed: (item, why) => log('✗ ' + item.name + ' — ' + why),
+    }, controller.signal).then(async (r) => {
+      setMove(m => m && { ...m, running: false, status: `เสร็จ: ย้ายแล้ว ${r.stored} คลิป ลบจากที่เก็บ ${gb(r.freed)}${r.failed ? ` · ไม่สำเร็จ ${r.failed}` : ''}` });
+      await load();
+    });
+  };
 
   const load = useCallback(async () => {
     setBusy(true);
@@ -139,6 +161,31 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
                   </div>
                 </Card>
 
+                <Card title="ย้ายคลิปไปเก็บใน Zbackup (คลังใหญ่)">
+                  {s.clipBytes / s.limits.total >= 0.9 && (
+                    <p role="alert" className="note note-bad">ที่เก็บใกล้เต็มเพดาน ({Math.round((s.clipBytes / s.limits.total) * 100)}%) กดย้ายไป Zbackup เพื่อเคลียร์พื้นที่</p>
+                  )}
+                  <p className="text-sm text-muted">
+                    คัดลอกคลิปเข้า Zbackup เป็นระเบียบในโฟลเดอร์ <strong>zautoport-archive / ปี-เดือน</strong> แล้วลบออกจากที่เก็บนี้
+                    <strong> เฉพาะคลิปที่ Zbackup ยืนยันว่าเก็บครบแล้ว</strong> (ขนาดตรงกัน) ต้องล็อกอิน Zbackup ในแท็บที่เปิดให้ และเปิดแท็บทั้งสองไว้จนเสร็จ
+                  </p>
+                  <ul className="text-sm space-y-1">
+                    <li>คลิปค้างที่ไม่มีงานรอ: <strong>{s.orphanClips}</strong> ไฟล์ ({gb(s.orphanBytes)})</li>
+                    <li>คลิปที่รอโพสต์: <strong>{s.waitingClips}</strong> ไฟล์ ({gb(s.waitingBytes)})</li>
+                  </ul>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" className="btn btn-ink btn-sm" disabled={busy || move?.running || s.orphanClips === 0} onClick={() => startMove('orphans')}>ย้ายคลิปค้างไป Zbackup</button>
+                    <button type="button" className="btn btn-soft btn-sm" disabled={busy || move?.running || s.clipCount === 0} onClick={() => setMoveAsk(true)}>ย้ายทั้งหมด (รวมที่รอโพสต์)…</button>
+                    {move?.running && <button type="button" className="btn btn-sm !bg-coral !text-white" onClick={() => moveAbort.current?.abort()}>หยุด</button>}
+                  </div>
+                  {move && (
+                    <div className="rounded-2xl bg-mist p-4 space-y-1 text-sm" role="status">
+                      <p className="font-semibold">{move.status}</p>
+                      {move.lines.map((l, i) => <p key={i} className={l.startsWith('✗') ? 'text-coral break-words' : 'break-words'}>{l}</p>)}
+                    </div>
+                  )}
+                </Card>
+
                 <Card title="ผู้ใช้และข้อมูลบนเซิร์ฟเวอร์">
                   {s.users.length === 0 && <p className="text-muted">ยังไม่มีข้อมูลบนเซิร์ฟเวอร์</p>}
                   {s.users.map(u => (
@@ -190,6 +237,20 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
           </>
         )}
       </div>
+
+      {moveAsk && (
+        <div className="backdrop fixed inset-0 z-50 grid place-items-center p-4" role="dialog" aria-modal="true" aria-label="ย้ายทั้งหมดไป Zbackup">
+          <div className="sheet max-w-md w-full p-6 space-y-4 text-ink">
+            <h2 className="text-xl">ย้ายทั้งหมดไป Zbackup</h2>
+            <p>รวมคลิปที่ยังรอโพสต์ <strong>{data?.storage?.waitingClips ?? 0} ไฟล์</strong> งานรอเหล่านั้นจะถูก<strong>ยกเลิก</strong> เพราะคลิปออกจากที่เก็บแล้ว
+              รายละเอียดงาน (แคปชั่น แพลตฟอร์ม เวลา) จะเก็บเป็นไฟล์ .json ข้างคลิปใน Zbackup เพื่อตั้งใหม่ภายหลัง</p>
+            <div className="flex gap-2 justify-end">
+              <button type="button" className="btn btn-soft" onClick={() => setMoveAsk(false)}>ยกเลิก</button>
+              <button type="button" className="btn btn-go" onClick={() => { setMoveAsk(false); startMove('all'); }}>อนุมัติและย้าย</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {confirm && (
         <div className="backdrop fixed inset-0 z-50 grid place-items-center p-4" role="dialog" aria-modal="true" aria-label="ยืนยันการลบ">

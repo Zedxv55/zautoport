@@ -68,6 +68,33 @@ test('only admins use the admin API; limits, overview and deleting work', async 
     assert.equal(o.services.encryptionKey, true);
     assert.ok(JSON.stringify(o).indexOf(process.env.ENCRYPTION_KEY!) < 0, 'no secret in the answer');
 
+    // Moving to Zbackup: the plan lists clips, and nothing is freed until a matching size is confirmed.
+    assert.equal(o.storage.orphanClips, 1);
+    assert.equal(o.storage.waitingClips, 1);
+    await store.put(`clips/A1/${id('d')}`, new Uint8Array(700));
+    await store.put(`clips/A1/${id('e')}`, new Uint8Array(900));
+    await store.put(`jobs/A1/${id('e')}.json`, JSON.stringify({ id: id('e'), uid: 'A1', status: 'waiting', nodeKey: 'tiktok', platform: 'tiktok', fileName: 'e.mp4', mimeType: 'video/mp4', caption: 'hi', options: {}, dueAt: 5, createdAt: 1, state: {} }));
+    await store.put(`jobs/A1/${id('w')}.json`, JSON.stringify({ id: id('w'), uid: 'A1', status: 'working', platform: 'tiktok' }));
+    await store.put(`clips/A1/${id('w')}`, new Uint8Array(10));
+    const orphanPlan = await (await post('/api/admin/archive/plan', admin, { scope: 'orphans' })).json();
+    assert.deepEqual(orphanPlan.items.map((i: any) => i.id).sort(), [id('b'), id('d')].sort());
+    const allPlan = await (await post('/api/admin/archive/plan', admin, { scope: 'all' })).json();
+    assert.ok(!allPlan.items.some((i: any) => i.id === id('w')), 'a clip being posted is never offered');
+    const withJob = allPlan.items.find((i: any) => i.id === id('e'));
+    assert.equal(withJob.job.platform, 'tiktok');
+    assert.ok(withJob.url.startsWith('memory://get/clips/A1/'));
+    assert.equal((await post('/api/admin/archive/confirm', admin, { uid: 'A1', id: id('d'), size: 1 })).status, 500);
+    assert.ok(await store.head(`clips/A1/${id('d')}`), 'wrong size frees nothing');
+    assert.equal((await (await post('/api/admin/archive/confirm', admin, { uid: 'A1', id: id('d'), size: 700 })).json()).freed, 700);
+    assert.equal(await store.head(`clips/A1/${id('d')}`), null);
+    assert.equal((await (await post('/api/admin/archive/confirm', admin, { uid: 'A1', id: id('e'), size: 900 })).json()).freed, 900);
+    const moved = JSON.parse((await store.get(`done/A1/${id('e')}.json`))!);
+    assert.equal(moved.status, 'cancelled');
+    assert.ok(moved.error.includes('Zbackup'));
+    assert.equal((await post('/api/admin/archive/confirm', admin, { uid: 'A1', id: id('w'), size: 10 })).status, 500);
+    assert.equal((await (await post('/api/admin/archive/confirm', admin, { uid: 'A1', id: id('d'), size: 700 })).json()).freed, 0);
+    await store.delete(`clips/A1/${id('w')}`); await store.delete(`jobs/A1/${id('w')}.json`);
+
     // Lower limits take effect at once for uploads.
     assert.equal((await post('/api/admin/limits', admin, { fileGB: 0.5, perUserGB: 1, totalGB: 2 })).status, 200);
     assert.equal((await post('/api/admin/limits', admin, { fileGB: 3, perUserGB: 1, totalGB: 2 })).status, 500);

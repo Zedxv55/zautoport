@@ -10,6 +10,7 @@ export interface AdminOverview {
     clipBytes: number; clipCount: number; freeTierBytes: number;
     limits: { file: number; perUser: number; total: number };
     defaults: { file: number; perUser: number; total: number };
+    waitingClips: number; waitingBytes: number; orphanClips: number; orphanBytes: number;
     users: Array<{ uid: string; email: string; bytes: number; clips: number; waiting: number; finished: number; accounts: number }>;
   };
 }
@@ -31,3 +32,10 @@ export const getOverview = () => post<AdminOverview>('overview');
 export const saveLimits = (fileGB: number, perUserGB: number, totalGB: number) => post('limits', { fileGB, perUserGB, totalGB });
 export type DeleteAction = 'user-clips' | 'user-accounts' | 'user-history' | 'user-all' | 'history' | 'orphans';
 export const deleteData = (action: DeleteAction, uid?: string) => post<{ removed: number }>('delete', { action, uid });
+
+export interface ArchiveItem {
+  uid: string; id: string; size: number; url: string; name: string; mimeType: string; createdAt: number;
+  job: null | { platform: string; nodeKey: string; caption: string; options: unknown; dueAt: number; status: string };
+}
+export const archivePlan = (scope: 'orphans' | 'all') => post<{ items: ArchiveItem[] }>('archive/plan', { scope });
+export const archiveConfirm = (uid: string, id: string, size: number) => post<{ freed: number }>('archive/confirm', { uid, id, size });
