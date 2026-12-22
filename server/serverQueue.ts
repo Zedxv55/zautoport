@@ -274,6 +274,6 @@ export function registerServerQueue(app: Express, getStore: () => Store | undefi
     res.set('Cache-Control', 'no-store');
     const store = getStore();
     if (!store) return void res.status(503).json({ error: 'not configured' });
-    try { res.json(await runQueue(store)); } catch { res.status(500).json({ error: 'run failed' }); }
+    try { res.json(await runQueue(store)); } catch (e) { console.error('queue run failed', e); res.status(500).json({ error: 'run failed', detail: e instanceof Error ? e.message.slice(0, 120) : '' }); }
   });
 }
