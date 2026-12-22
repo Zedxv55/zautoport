@@ -270,10 +270,15 @@ export function registerServerQueue(app: Express, getStore: () => Store | undefi
 
   // Pinged every minute by a free scheduler. Safe to call by anyone: it only runs jobs that are already due,
   // and a lock keeps two runs from overlapping.
-  app.post('/api/queue/run', async (_req, res) => {
+  app.post('/api/queue/run', async (req, res) => {
     res.set('Cache-Control', 'no-store');
     const store = getStore();
     if (!store) return void res.status(503).json({ error: 'not configured' });
-    try { res.json(await runQueue(store)); } catch (e) { console.error('queue run failed', e); res.status(500).json({ error: 'run failed', detail: e instanceof Error ? e.message.slice(0, 120) : '' }); }
+    try {
+      // Remember when the scheduler last knocked, so a stopped scheduler is easy to spot.
+      if (/cloudflare/i.test(req.get('user-agent') || '')) await store.put('locks/cron-seen.json', JSON.stringify({ at: Date.now() }));
+      const seen = await readJson<{ at: number }>(store, 'locks/cron-seen.json');
+      res.json({ ...(await runQueue(store)), cronSeenAt: seen?.at ?? null });
+    } catch (e) { console.error('queue run failed', e); res.status(500).json({ error: 'run failed', detail: e instanceof Error ? e.message.slice(0, 120) : '' }); }
   });
 }
