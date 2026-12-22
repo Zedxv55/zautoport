@@ -2,7 +2,8 @@
   "buildCommand": "npm run build",
   "functions": {
     "api/index.js": {
-      "includeFiles": "{firebase-applet-config.json,build/autoport.cjs}"
+      "includeFiles": "{firebase-applet-config.json,build/autoport.cjs}",
+      "maxDuration": 60
     }
   },
   "rewrites": [

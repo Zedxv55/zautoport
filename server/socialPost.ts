@@ -1,55 +1,15 @@
 import express, { type Express, type Request, type Response } from 'express';
 import { decryptSecret } from './crypto.ts';
 import { verifyFirebaseBearerToken } from './firebaseAdmin.ts';
-import { fetchTikTokCreatorInfo, refreshPlatformAccessToken } from './oauth.ts';
+import { refreshPlatformAccessToken } from './oauth.ts';
 import { providerKeys } from './browserConnect.ts';
 import { encryptSecret } from './crypto.ts';
-import { calculateTikTokChunks } from './publishers.ts';
+import { call, digits, json, Problem, type Data, type Session } from './platformCall.ts';
+import { startTikTokUpload, tikTokStatus } from './tiktokPost.ts';
 
 // Posting for accounts connected in this browser tab. The token travels as an encrypted
 // session held by the tab; nothing is stored. Video bytes go straight from the browser to
 // Facebook and TikTok. Instagram blocks browser uploads, so its bytes pass through in pieces.
-type Session = { uid: string; p: string; expires: number; token: string; accountId: string; pageTokens?: Record<string, string>; r?: string; rx?: number };
-type Data = Record<string, any>;
-
-class Problem extends Error {
-  status: number;
-  uncertain: boolean;
-  constructor(message: string, status = 400, uncertain = false) {
-    super(message);
-    this.status = status;
-    this.uncertain = uncertain;
-  }
-}
-
-const REASONS: Record<string, string> = {
-  unaudited_client_can_only_post_to_private_accounts: 'TikTok: ตั้งบัญชีเป็น "ส่วนตัว" ในแอปก่อน แล้วเลือก "เฉพาะฉัน" (แอปยังไม่ผ่านการตรวจ)',
-  spam_risk_too_many_posts: 'TikTok: วันนี้บัญชีนี้โพสต์ครบโควตาแล้ว ลองใหม่พรุ่งนี้',
-  reached_active_user_cap: 'TikTok: วันนี้มีคนโพสต์ผ่านแอปครบจำนวนแล้ว ลองใหม่พรุ่งนี้',
-  rate_limit_exceeded: 'TikTok: ส่งถี่เกินไป รอ 1 นาทีแล้วกดอีกครั้ง',
-  access_token_invalid: 'สิทธิ์ TikTok หมดอายุ กรุณาเชื่อมบัญชีใหม่',
-};
-
-async function call(url: string, init: RequestInit): Promise<Data> {
-  const res = await fetch(url, init);
-  const data = (await res.json().catch(() => ({}))) as Data;
-  const code = data.error?.code;
-  if (!res.ok || (code && code !== 'ok')) {
-    throw new Problem(REASONS[code] || data.error?.message || data.debug_info?.message || 'แพลตฟอร์มปฏิเสธคำขอ (' + res.status + ')', 502);
-  }
-  return data;
-}
-
-const json = (token: string, body: object): RequestInit => ({
-  method: 'POST',
-  headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json; charset=UTF-8' },
-  body: JSON.stringify(body),
-});
-const digits = (value: unknown) => {
-  if (typeof value !== 'string' || !/^\d+$/.test(value)) throw new Problem('รหัสอัปโหลดไม่ถูกต้อง');
-  return value;
-};
-
 export function registerSocialPost(app: Express) {
   function route(path: string, platform: string, run: (s: Session, req: Request) => Promise<object>, ...parsers: express.RequestHandler[]) {
     app.post('/api/social/' + platform + '/' + path, ...parsers, async (req: Request, res: Response) => {
@@ -135,33 +95,10 @@ export function registerSocialPost(app: Express) {
 
   const tiktok = 'https://open.tiktokapis.com/v2/post/publish/';
   route('start', 'tiktok', async (s, req) => {
-    const size = Number(req.body.size);
-    const o = (req.body.options || {}) as Data;
-    if (!Number.isSafeInteger(size) || size <= 0) throw new Problem('ขนาดคลิปไม่ถูกต้อง');
-    if (!o.tiktokPrivacyLevel || !o.tiktokTermsAccepted) throw new Problem('เลือกความเป็นส่วนตัวและยอมรับเงื่อนไข TikTok ก่อน');
-    const creator = await fetchTikTokCreatorInfo(s.token);
-    if (!creator.privacyLevelOptions?.includes(o.tiktokPrivacyLevel)) throw new Problem('บัญชีนี้ใช้ความเป็นส่วนตัวที่เลือกไม่ได้');
-    if (Number(req.body.duration) > (creator.maxVideoDurationSec || 600)) throw new Problem('คลิปยาวเกินที่บัญชี TikTok นี้รับได้');
-    const chunks = calculateTikTokChunks(size);
-    const data = await call(tiktok + 'video/init/', json(s.token, {
-      post_info: {
-        title: String(req.body.caption || '').slice(0, 2200),
-        privacy_level: o.tiktokPrivacyLevel,
-        disable_comment: creator.commentDisabled || !o.tiktokAllowComment,
-        disable_duet: creator.duetDisabled || !o.tiktokAllowDuet,
-        disable_stitch: creator.stitchDisabled || !o.tiktokAllowStitch,
-        brand_content_toggle: Boolean(o.tiktokCommercialContent && o.tiktokBrandedContent),
-        brand_organic_toggle: Boolean(o.tiktokCommercialContent && o.tiktokBrandOrganic),
-      },
-      source_info: { source: 'FILE_UPLOAD', video_size: size, chunk_size: chunks.chunkSize, total_chunk_count: chunks.totalChunkCount },
-    }));
-    return { publishId: data.data.publish_id, uploadUrl: data.data.upload_url, ranges: chunks.ranges };
+    const out = await startTikTokUpload(s.token, {
+      size: Number(req.body.size), durationSec: Number(req.body.duration), caption: String(req.body.caption || ''), options: req.body.options || {},
+    });
+    return out;
   });
-  route('status', 'tiktok', async (s, req) => {
-    const data = await call(tiktok + 'status/fetch/', json(s.token, { publish_id: String(req.body.publishId) }));
-    const status = data.data?.status;
-    if (status === 'PUBLISH_COMPLETE') return { id: String(data.data.publicaly_available_post_id?.[0] || req.body.publishId), url: 'https://www.tiktok.com/' };
-    if (status === 'FAILED') throw new Problem('TikTok เผยแพร่ไม่สำเร็จ (' + (data.data.fail_reason || status) + ')');
-    return { pending: true };
-  });
+  route('status', 'tiktok', async (s, req) => tikTokStatus(s.token, String(req.body.publishId)));
 }

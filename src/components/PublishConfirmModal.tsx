@@ -8,15 +8,19 @@ import { validateVideoForPlatform } from '../utils/validation';
 import { PlatformLogo } from './PlatformLogos';
 import type { useAutoQueue } from '../hooks/useAutoQueue';
 import { postToSocial, SocialError, type SocialSession } from '../lib/socialPost';
+import { createServerJob, uploadToServer, type ServerJob } from '../lib/serverQueue';
 import { PLATFORM_LABELS, platformOf } from '../types/autoport';
 
 export function PublishConfirmModal({
-  submission, uid, channels, social, targets, onRemaining, onUploaded, onEnqueue, onSent, onReconnect, onSuccess, onClose,
+  submission, uid, channels, social, targets, serverQueue, onServerJob, onRemaining, onUploaded, onEnqueue, onSent, onReconnect, onSuccess, onClose,
 }: {
   channels: Record<string, Channel>;
   social: Record<string, SocialSession>;
   /** Card keys such as 'youtube' or 'tiktok#2'. */
   targets: string[];
+  /** True for admins: Instagram and TikTok posts wait on the server instead of in this browser. */
+  serverQueue: boolean;
+  onServerJob: (job: ServerJob) => void;
   onRemaining: (count: number) => void;
   onUploaded: (job: PostJobDoc) => void;
   onEnqueue: (entries: Parameters<ReturnType<typeof useAutoQueue>['enqueue']>[0]) => Promise<void>;
@@ -120,6 +124,18 @@ export function PublishConfirmModal({
         };
         const dueMs = upload.publishAt ? Date.parse(upload.publishAt) : 0;
         const nativeFacebook = platform === 'facebook' && !isNow && dueMs - Date.now() > 11 * 60000;
+        if (platform !== 'youtube' && !isNow && !nativeFacebook && serverQueue && (platform === 'instagram' || platform === 'tiktok')) {
+          const id = await uploadToServer(video.file!, signal, report);
+          const { job } = await createServerJob({
+            id, platform, nodeKey, session: social[nodeKey]!.session, dueAt: dueMs, caption: upload.description, options: opts,
+            durationSec: video.durationSec, fileName: video.fileName, mimeType: video.mimeType,
+          });
+          onServerJob(job);
+          sent.current.add(key);
+          queued.current.add(key);
+          if (targets.every((t) => sent.current.has(t + ':' + video.id))) onSent([video.id]);
+          continue;
+        }
         if (platform !== 'youtube' && !isNow && !nativeFacebook) {
           // Instagram and TikTok cannot schedule, so this page keeps the clip and posts it when the time comes.
           await onEnqueue([{
@@ -191,7 +207,9 @@ export function PublishConfirmModal({
             {platformOf(t) === 'facebook' && <p className="text-sm">เผยแพร่สาธารณะบนเพจ</p>}
           </section>)}
           <p className="text-muted text-sm">ส่งจากแท็บนี้ กรุณาเปิดแท็บไว้จนส่งครบ</p>
-          {!isNow && targets.some(t => ['instagram', 'tiktok'].includes(platformOf(t))) && <p className="note note-warn">
+          {!isNow && serverQueue && targets.some(t => ['instagram', 'tiktok'].includes(platformOf(t))) && <p className="note note-warn">
+            Instagram และ TikTok: เว็บจะอัปโหลดคลิปไปเก็บบนเซิร์ฟเวอร์ของคุณก่อน (ต้องเปิดแท็บไว้จนอัปโหลดเสร็จ) แล้วเซิร์ฟเวอร์โพสต์ให้เองเมื่อถึงเวลา ปิดเว็บได้ และคลิปจะถูกลบหลังโพสต์</p>}
+          {!isNow && !serverQueue && targets.some(t => ['instagram', 'tiktok'].includes(platformOf(t))) && <p className="note note-warn">
             Instagram และ TikTok ไม่มีระบบตั้งเวลา เว็บจะเก็บคลิปไว้ในเครื่องนี้และโพสต์เมื่อถึงเวลา ต้องเปิดเว็บทิ้งไว้
             (ถ้าปิดไป จะโพสต์ต่อเมื่อเปิดเว็บอีกครั้ง) · YouTube และ Facebook ตั้งเวลาไว้ที่แพลตฟอร์ม ปิดเว็บได้</p>}
           {plan.items.map(({ key, nodeKey, platform, video, upload, errors, warnings }) => (

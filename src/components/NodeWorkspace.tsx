@@ -37,6 +37,8 @@ import { PublishConfirmModal } from './PublishConfirmModal';
 import { Sky, PlaneShape, bangkokMinutes, minutesOf, useNow } from './Sky';
 import { VideoComposerPanel } from './VideoComposerPanel';
 import { useAutoQueue } from '../hooks/useAutoQueue';
+import { serverJobDoc, useServerQueue } from '../hooks/useServerQueue';
+import { cancelServerJob, forgetServerAccount } from '../lib/serverQueue';
 import { useComposer, type ComposerSubmission } from '../hooks/useComposer';
 import { utcIsoToBangkokParts } from '../utils/scheduling';
 import { PlatformCard, PlatformNode, type PlatformFlowNode } from './nodes/PlatformNode';
@@ -234,7 +236,11 @@ export function NodeWorkspace({
   }, [nodeKeys, activePlatforms, connections]);
 
   const queue = useAutoQueue({ uid, social, onJob: onUploaded, onJobUpdate, onNotify });
-  useEffect(() => onQueueControls(queue.cancel), [onQueueControls, queue.cancel]);
+  const serverQueue = useServerQueue(uid, onUploaded, onJobUpdate);
+  useEffect(() => onQueueControls((jobId: string) => {
+    if (!jobId.startsWith('s-')) return queue.cancel(jobId);
+    void cancelServerJob(jobId.slice(2)).then(() => onJobUpdate(jobId, { status: 'cancelled', errorMessage: '' }), (e) => onNotify({ type: 'error', text: (e as Error).message }));
+  }), [onQueueControls, queue.cancel, onJobUpdate, onNotify]);
 
   const composer = useComposer({
     uid,
@@ -303,7 +309,10 @@ export function NodeWorkspace({
 
   const saveSocial = (key: string, session?: SocialSession) => {
     setSocial((prev) => session ? { ...prev, [key]: session } : Object.fromEntries(Object.entries(prev).filter(([k]) => k !== key)));
-    if (!session) return removeActive(key);
+    if (!session) {
+      if (serverQueue.enabled) void forgetServerAccount(key);
+      return removeActive(key);
+    }
     const next = [...activePlatforms.filter((p) => p !== key), key];
     setActivePlatforms(next);
     onSaveWorkspace({ activePlatforms: next });
@@ -692,6 +701,8 @@ export function NodeWorkspace({
       {pendingSubmission && <PublishConfirmModal
         channels={channels}
         social={social}
+        serverQueue={serverQueue.enabled}
+        onServerJob={(j) => onUploaded(serverJobDoc(uid, j))}
         targets={activePlatforms.filter((p) => connections[p])}
         onRemaining={setRemaining}
         onUploaded={onUploaded}
