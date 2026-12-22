@@ -89,8 +89,22 @@ export function useComposer({
     try { return { ...EMPTY_CONTENT, ...JSON.parse(localStorage.getItem(draftKey) || '{}') }; }
     catch { return EMPTY_CONTENT; }
   });
+  // Save the text after a short pause in typing (and at once when the page is leaving), not on every key.
+  const draftNow = useRef(globalContent);
+  draftNow.current = globalContent;
   useEffect(() => {
-    try { localStorage.setItem(draftKey, JSON.stringify(globalContent)); } catch { /* storage full or blocked */ }
+    const write = () => {
+      try { localStorage.setItem(draftKey, JSON.stringify(draftNow.current)); } catch { /* storage full or blocked */ }
+    };
+    const timer = window.setTimeout(write, 500);
+    const leave = () => { if (document.visibilityState === 'hidden') write(); };
+    document.addEventListener('visibilitychange', leave);
+    window.addEventListener('pagehide', write);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', leave);
+      window.removeEventListener('pagehide', write);
+    };
   }, [draftKey, globalContent]);
   const [perContent, setPerContent] = useState<ComposerSubmission['perVideoPlatformContent']>({});
 

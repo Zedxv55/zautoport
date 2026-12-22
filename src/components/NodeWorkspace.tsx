@@ -174,10 +174,24 @@ export function NodeWorkspace({
 
   const [social, setSocial] = useState<Record<string, SocialSession>>(saved.social);
   const [channels, setChannels] = useState<Record<string, Channel>>(saved.channels);
-  useEffect(
-    () => saveAccounts(uid, { channels, social, layout: { extras, positions } }),
-    [uid, channels, social, extras, positions],
-  );
+  // Writing to storage on every pixel of a drag is wasteful: wait for a short pause, and save at once if the page is leaving.
+  const toSave = useRef({ channels, social, extras, positions });
+  toSave.current = { channels, social, extras, positions };
+  useEffect(() => {
+    const write = () => {
+      const v = toSave.current;
+      saveAccounts(uid, { channels: v.channels, social: v.social, layout: { extras: v.extras, positions: v.positions } });
+    };
+    const timer = window.setTimeout(write, 400);
+    const leave = () => { if (document.visibilityState === 'hidden') write(); };
+    document.addEventListener('visibilitychange', leave);
+    window.addEventListener('pagehide', write);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', leave);
+      window.removeEventListener('pagehide', write);
+    };
+  }, [uid, channels, social, extras, positions]);
   // Keep renewable accounts (TikTok) fresh, so a long queue does not stop when the day-long token ends.
   const socialNow = useRef(social);
   socialNow.current = social;
@@ -469,21 +483,47 @@ export function NodeWorkspace({
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  // The cards get handlers that never change, so a card only redraws when its own data changes.
+  // The handlers read the newest functions through this ref.
+  const act = useRef({ connect: handleConnect, toggle: handleTogglePlatform, duplicate: duplicateNodes, remove: removeNodes });
+  act.current = { connect: handleConnect, toggle: handleTogglePlatform, duplicate: duplicateNodes, remove: removeNodes };
+  const stable = useMemo(() => ({
+    onConnect: (k: string) => { void act.current.connect(k); },
+    onToggle: (k: string) => act.current.toggle(k),
+    onOpenSettings: (k: string) => { setConnectError(''); setSettingsPlatform(k); },
+    onDuplicate: (k: string) => act.current.duplicate([k]),
+    onRemoveNode: (k: string) => act.current.remove([k]),
+  }), []);
+  const pageSelectors = useMemo(() => Object.fromEntries(nodeKeys.map((key) => [key, (pageId: string) =>
+    setSocial((prev) => prev[key] ? { ...prev, [key]: { ...prev[key], selectedPageId: pageId } } : prev)])), [nodeKeys]);
+
   const platformProps = (key: string) => ({
     platform: platformOf(key),
     nodeKey: key,
     connection: connections[key],
     connecting: connectingPlatform === key,
     active: activePlatforms.includes(key),
-    onConnect: handleConnect,
-    onToggle: handleTogglePlatform,
-    onOpenSettings: (k: string) => { setConnectError(''); setSettingsPlatform(k); },
-    onSelectFacebookPage: (pageId: string) =>
-      setSocial((prev) => prev[key] ? { ...prev, [key]: { ...prev[key], selectedPageId: pageId } } : prev),
-    onDuplicate: (k: string) => duplicateNodes([k]),
-    onRemoveNode: (k: string) => removeNodes([k]),
+    ...stable,
+    onSelectFacebookPage: pageSelectors[key],
   });
 
+  const platformData = useMemo(() => Object.fromEntries(nodeKeys.map((key) => [key, {
+    ...platformProps(key),
+    side: platformOf(key) === 'facebook' || platformOf(key) === 'instagram' ? 'left' as const : 'right' as const,
+  }])), [nodeKeys, connections, activePlatforms, connectingPlatform, pageSelectors, stable]);
+  // Card nodes are rebuilt only when something about a card changes. The clip node changes on every keystroke, so it is built apart.
+  const platformNodes = useMemo(() => nodeKeys.map(
+    (key): PlatformFlowNode => ({
+      id: key,
+      type: 'platformNode',
+      width: 270,
+      initialHeight: 200,
+      position: positions[key] || offsetFrom(key, 1),
+      deletable: extras.includes(key),
+      selected: selectedIds.includes(key),
+      data: platformData[key],
+    }),
+  ), [nodeKeys, positions, extras, selectedIds, platformData]);
   const flowNodes: AnyFlowNode[] = [
     {
       id: 'video',
@@ -495,21 +535,7 @@ export function NodeWorkspace({
       selected: selectedIds.includes('video'),
       data: { c: composer, onTogglePlatform: handleTogglePlatform, onLaunch: handleLaunch },
     },
-    ...nodeKeys.map(
-      (key): PlatformFlowNode => ({
-        id: key,
-        type: 'platformNode',
-        width: 270,
-        initialHeight: 200,
-        position: positions[key] || offsetFrom(key, 1),
-        deletable: extras.includes(key),
-        selected: selectedIds.includes(key),
-        data: {
-          ...platformProps(key),
-          side: platformOf(key) === 'facebook' || platformOf(key) === 'instagram' ? 'left' : 'right',
-        },
-      }),
-    ),
+    ...platformNodes,
   ];
 
   const handleRemoveEdge = useCallback(

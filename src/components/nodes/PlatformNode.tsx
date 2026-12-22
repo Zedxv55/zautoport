@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 import { Copy, Settings, Trash2 } from 'lucide-react';
 import { PLATFORM_LABELS, type PlatformConnectionDoc, type PlatformId } from '../../types/autoport';
@@ -152,7 +153,7 @@ export function PlatformCard({
   );
 }
 
-export function PlatformNode({ data }: NodeProps<PlatformFlowNode>) {
+export const PlatformNode = memo(function PlatformNode({ data }: NodeProps<PlatformFlowNode>) {
   return (
     <div
       data-testid={`platform-node-${data.nodeKey}`}
@@ -167,4 +168,4 @@ export function PlatformNode({ data }: NodeProps<PlatformFlowNode>) {
       <PlatformCard {...data} />
     </div>
   );
-}
+});
