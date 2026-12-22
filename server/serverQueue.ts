@@ -240,10 +240,21 @@ export function registerServerQueue(app: Express, getStore: () => Store | undefi
     return { job: view(job) };
   }));
 
-  app.post('/api/queue/list', guard(async ({ uid, store }) => {
-    const keys = [...await store.list(`jobs/${uid}/`), ...await store.list(`done/${uid}/`)].map(o => o.key);
+  // Waiting jobs always come back. Finished ones come one page at a time (newest first), and only the
+  // page asked for is read, so the cost no longer grows with the whole history.
+  app.post('/api/queue/list', guard(async ({ uid, store }, req) => {
+    const limit = Math.min(100, Math.max(1, Math.floor(Number(req.body?.limit)) || 30));
+    const before = Number(req.body?.before) || Infinity;
+    const active = (await store.list(`jobs/${uid}/`)).slice(0, 200);
+    const finished = (await store.list(`done/${uid}/`)).filter(o => o.lastModified < before)
+      .sort((a, b) => b.lastModified - a.lastModified);
+    const page = finished.slice(0, limit);
+    const keys = [...(before === Infinity ? active : []), ...page].map(o => o.key);
     const jobs = (await Promise.all(keys.map(k => readJson<Job>(store, k)))).filter((j): j is Job => !!j);
-    return { jobs: jobs.sort((a, b) => b.createdAt - a.createdAt).map(view) };
+    return {
+      jobs: jobs.sort((a, b) => b.createdAt - a.createdAt).map(view),
+      nextBefore: finished.length > limit ? page[page.length - 1].lastModified : null,
+    };
   }));
 
   app.post('/api/queue/cancel', guard(async ({ uid, store }, req) => {

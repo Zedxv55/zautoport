@@ -728,7 +728,7 @@ export function NodeWorkspace({
         channels={channels}
         social={social}
         serverQueue={serverQueue.enabled}
-        onServerJob={(j) => onUploaded(serverJobDoc(uid, j))}
+        onServerJob={(j) => { onUploaded(serverJobDoc(uid, j)); serverQueue.watch(); }}
         targets={activePlatforms.filter((p) => connections[p])}
         onRemaining={setRemaining}
         onUploaded={onUploaded}

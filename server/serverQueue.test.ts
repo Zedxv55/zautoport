@@ -12,6 +12,24 @@ process.env.AUTOPORT_TIKTOK_CLIENT_ID = 'id';
 process.env.AUTOPORT_TIKTOK_CLIENT_SECRET = 'secret';
 process.env.ADMIN_EMAILS = 'Boss@Example.com, other@example.com';
 
+
+// One stand-in for the login service, shared by tests (the server remembers its address).
+let stub: ReturnType<typeof createServer> | undefined;
+async function stubAuth() {
+  if (stub) return;
+  stub = createServer((req, res) => {
+    let body = '';
+    req.on('data', d => body += d).on('end', () => {
+      const ids: string[] = JSON.parse(body || '{}').localId || [];
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ users: ids.map(localId => ({ localId, emailVerified: true })) }));
+    });
+  }).listen(0, '127.0.0.1');
+  stub.unref();
+  await once(stub, 'listening');
+  process.env.FIREBASE_AUTH_EMULATOR_HOST = '127.0.0.1:' + (stub.address() as { port: number }).port;
+}
+
 const session = (uid: string, p: string, extra: object = {}) =>
   encryptSecret(JSON.stringify({ uid, p, expires: Date.now() + 3600e3, token: 'TOK', accountId: '77', ...extra }));
 const job = (over: Partial<Job>): Job => ({
@@ -94,16 +112,7 @@ test('TikTok: uploads in pieces, renews an expired login, and finishes', async (
 });
 
 test('only admins reach the store, and cancel and forget clean up', async () => {
-  const emulator = createServer((req, res) => {
-    let body = '';
-    req.on('data', d => body += d).on('end', () => {
-      const ids: string[] = JSON.parse(body || '{}').localId || [];
-      res.setHeader('Content-Type', 'application/json');
-      res.end(JSON.stringify({ users: ids.map(localId => ({ localId, emailVerified: true })) }));
-    });
-  }).listen(0, '127.0.0.1');
-  await once(emulator, 'listening');
-  process.env.FIREBASE_AUTH_EMULATOR_HOST = '127.0.0.1:' + (emulator.address() as { port: number }).port;
+  await stubAuth();
   const projectId = (await import('../firebase-applet-config.json', { with: { type: 'json' } })).default.projectId;
   const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url');
   const login = (uid: string, email: string) => {
@@ -153,5 +162,45 @@ test('only admins reach the store, and cancel and forget clean up', async () => 
     assert.equal(await store.get('accounts/U1/instagram.json'), null);
     open = false;
     assert.equal((await post('/api/queue/upload-url', admin, { size: 10, mimeType: 'video/mp4' })).status, 503);
-  } finally { server.close(); emulator.close(); }
+  } finally { server.close(); }
+});
+
+test('the job list reads one page of history, not all of it', async () => {
+  const store = memoryStore();
+  let reads = 0;
+  const realGet = store.get;
+  store.get = async (k: string) => { reads++; return realGet(k); };
+  for (let i = 0; i < 40; i++) {
+    const id = String(i).padStart(32, '0');
+    await store.put(`done/U1/${id}.json`, JSON.stringify(job({ id, status: 'done', createdAt: i })));
+    store.objects.get(`done/U1/${id}.json`)!.at = 1000 + i; // finished later = larger i
+  }
+  await store.put(`jobs/U1/${'f'.repeat(32)}.json`, JSON.stringify(job({ id: 'f'.repeat(32), createdAt: 99 })));
+  await stubAuth();
+  const projectId = (await import('../firebase-applet-config.json', { with: { type: 'json' } })).default.projectId;
+  const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const now = Math.floor(Date.now() / 1000);
+  const auth = 'Bearer ' + b64({ alg: 'none', typ: 'JWT' }) + '.' + b64({
+    aud: projectId, iss: 'https://securetoken.google.com/' + projectId, sub: 'U1', user_id: 'U1', email: 'boss@example.com',
+    iat: now, exp: now + 600, auth_time: now, email_verified: true, firebase: { sign_in_provider: 'password' },
+  }) + '.';
+  const app = express();
+  app.use(express.json());
+  registerServerQueue(app, () => store);
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const base = 'http://127.0.0.1:' + (server.address() as { port: number }).port;
+  const list = async (body: object) => (await fetch(base + '/api/queue/list', { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json', Authorization: auth } })).json();
+  try {
+    const first = await list({ limit: 10 });
+    assert.equal(first.jobs.length, 11); // 1 waiting + 10 newest finished
+    assert.equal(reads, 11);
+    assert.ok(first.nextBefore);
+    const second = await list({ limit: 10, before: first.nextBefore });
+    assert.equal(second.jobs.length, 10); // waiting job is not repeated
+    assert.ok(second.jobs.every((j: any) => j.status === 'done'));
+    const last = await list({ limit: 100, before: second.nextBefore });
+    assert.equal(last.jobs.length, 20);
+    assert.equal(last.nextBefore, null);
+  } finally { server.close(); }
 });

@@ -50,6 +50,6 @@ export interface NewServerJob {
 }
 export const createServerJob = (job: NewServerJob): Promise<{ job: ServerJob }> =>
   post('jobs', job).catch((e) => { throw new SocialError((e as Error).message); });
-export const listServerJobs = (): Promise<ServerJob[]> => post('list').then(d => d.jobs as ServerJob[]);
+export const listServerJobs = (before?: number): Promise<{ jobs: ServerJob[]; nextBefore: number | null }> => post('list', before ? { before } : {});
 export const cancelServerJob = (id: string) => post('cancel', { id });
 export const forgetServerAccount = (nodeKey: string) => post('forget', { nodeKey }).catch(() => {});
