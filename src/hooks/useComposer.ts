@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useZbackup } from './useZbackup';
+import { deleteDraft, listDrafts, putDraft, putDraftOrder } from '../lib/autoQueue';
 import type {
   IntervalUnit,
   PerVideoPlatformContent,
@@ -193,6 +194,51 @@ export function useComposer({
       setSelectedIds(ids => batch ? [...ids, videoId] : [videoId]);
     }
   };
+
+  // Selected clips are also kept in this browser's storage so a refresh does not lose them.
+  const [draftsReady, setDraftsReady] = useState(false);
+  const stored = useRef(new Set<string>());
+  useEffect(() => {
+    let dead = false;
+    void listDrafts(uid).then(drafts => {
+      if (dead) return;
+      const entries = drafts.filter(d => !videosRef.current.some(v => v.id === d.id)).map((d, i): VideoAssetDoc => {
+        const previewUrl = URL.createObjectURL(d.file);
+        localUrls.current.add(previewUrl);
+        stored.current.add(d.id);
+        return {
+          id: d.id, ownerId: uid, fileName: d.fileName, file: d.file, previewUrl, storagePath: '',
+          sizeBytes: d.sizeBytes, mimeType: d.mimeType as VideoAssetDoc['mimeType'], durationSec: d.durationSec,
+          width: d.width, height: d.height, sortOrder: i, status: 'ready', uploadProgress: 100,
+        };
+      });
+      if (entries.length) {
+        setVideos(prev => [...prev, ...entries]);
+        setSelectedIds(ids => [...ids, ...entries.map(e => e.id)]);
+        if (entries.length > 1) setModeState('batch');
+      }
+      setDraftsReady(true);
+    });
+    return () => { dead = true; };
+  }, [uid, setVideos]);
+  useEffect(() => {
+    if (!draftsReady) return;
+    const want = new Map(selected.map(v => [v.id, v]));
+    for (const v of want.values()) {
+      if (stored.current.has(v.id) || !v.file) continue;
+      stored.current.add(v.id);
+      putDraft({
+        id: v.id, uid, file: v.file, fileName: v.fileName, mimeType: v.mimeType, sizeBytes: v.sizeBytes,
+        durationSec: v.durationSec, width: v.width, height: v.height,
+      }).catch(() => stored.current.delete(v.id));
+    }
+    for (const id of [...stored.current]) {
+      if (want.has(id)) continue;
+      stored.current.delete(id);
+      void deleteDraft(id).catch(() => {});
+    }
+    void putDraftOrder(uid, selected.map(v => v.id)).catch(() => {});
+  }, [draftsReady, selected, uid]);
 
   const zbackup = useZbackup(uid, async (file, batch, signal) => {
     setStep('clip');

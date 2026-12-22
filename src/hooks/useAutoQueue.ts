@@ -46,6 +46,22 @@ export function useAutoQueue({ uid, social, onJob, onJobUpdate, onNotify }: {
     void listItems(uid).then(list => {
       if (dead) return;
       const waiting: QueueItem[] = [];
+      // After time away, move each batch later by the downtime so its original gaps are kept.
+      const groups = new Map<string, QueueItem[]>();
+      for (const item of list) {
+        if (item.status === 'sending') continue;
+        const key = item.batchId + item.platform;
+        groups.set(key, [...(groups.get(key) || []), item]);
+      }
+      for (const group of groups.values()) {
+        const first = Math.min(...group.map(i => i.dueAt));
+        if (first >= Date.now() - 5 * 60000) continue;
+        const shift = Date.now() + 15000 - first;
+        for (const item of group) {
+          item.dueAt += shift;
+          void putItem(item).catch(() => {});
+        }
+      }
       for (const item of list) {
         if (item.status === 'sending') {
           void deleteItem(item.id).catch(() => {});
