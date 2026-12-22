@@ -27,7 +27,7 @@ import {
 } from '../types/autoport';
 import { LaunchOverlay } from './LaunchOverlay';
 import { connectSocial } from '../lib/socialConnect';
-import type { SocialSession } from '../lib/socialPost';
+import { renewSocial, type SocialSession } from '../lib/socialPost';
 import { loadAccounts, saveAccounts } from '../lib/accountStore';
 import { PlatformSettingsDrawer } from './PlatformSettingsDrawer';
 import { PublishConfirmModal } from './PublishConfirmModal';
@@ -167,6 +167,26 @@ export function NodeWorkspace({
   const [social, setSocial] = useState<Partial<Record<PlatformId, SocialSession>>>(saved.social);
   const [channel, setChannel] = useState<Channel | null>(saved.youtube);
   useEffect(() => saveAccounts(uid, { youtube: channel, social }), [uid, channel, social]);
+  // Keep renewable accounts (TikTok) fresh, so a long queue does not stop when the day-long token ends.
+  const socialNow = useRef(social);
+  socialNow.current = social;
+  useEffect(() => {
+    let busy = false;
+    const renew = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        for (const [platform, account] of Object.entries(socialNow.current) as [PlatformId, SocialSession][]) {
+          if (!account.renewUntil || account.renewUntil <= Date.now() || account.expires > Date.now() + 30 * 60000) continue;
+          const fresh = await renewSocial(account);
+          if (fresh) setSocial(prev => prev[platform]?.session === account.session ? { ...prev, [platform]: fresh } : prev);
+        }
+      } finally { busy = false; }
+    };
+    void renew();
+    const timer = window.setInterval(() => void renew(), 60000);
+    return () => window.clearInterval(timer);
+  }, []);
   const [connectError, setConnectError] = useState('');
   const request = useRef<AbortController | null>(null);
   useEffect(() => {

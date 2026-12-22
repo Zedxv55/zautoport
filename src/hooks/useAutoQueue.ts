@@ -89,6 +89,8 @@ export function useAutoQueue({ uid, social, onJob, onJobUpdate, onNotify }: {
     for (const item of due) {
       const account = socialRef.current[item.platform];
       if (!account || account.expires <= Date.now()) {
+        // The workspace is renewing it; stay quiet while a renewal is still possible.
+        if (account?.renewUntil && account.renewUntil > Date.now()) continue;
         if (!warned.current.has(item.platform)) {
           warned.current.add(item.platform);
           callbacks.current.onNotify({ type: 'error', text: 'ถึงเวลาโพสต์แล้วแต่สิทธิ์ ' + item.platform + ' หมดอายุ กดเชื่อมบัญชีใหม่ คิวจะโพสต์ต่อเอง' });

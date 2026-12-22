@@ -3,7 +3,7 @@ import type { PlatformId, PlatformOptions, TikTokCreatorInfo, FacebookPageSummar
 
 export type SocialPlatform = Exclude<PlatformId, 'youtube'>;
 export type SocialSession = {
-  session: string; accountName: string; accountId: string; accountAvatar: string; expires: number;
+  session: string; accountName: string; accountId: string; accountAvatar: string; expires: number; renewUntil?: number;
   pages: FacebookPageSummary[]; selectedPageId: string; creatorInfo: TikTokCreatorInfo;
 };
 export class SocialError extends Error {
@@ -31,6 +31,20 @@ async function waitFor(path: string, body: object, signal: AbortSignal) {
     signal.throwIfAborted();
   }
   throw new SocialError('แพลตฟอร์มยังประมวลผลไม่เสร็จ ตรวจในแอปของแพลตฟอร์มก่อนส่งซ้ำ', true);
+}
+
+/** Asks the server for a fresh TikTok access token. Returns the updated account, or undefined if it cannot renew. */
+export async function renewSocial(account: SocialSession): Promise<SocialSession | undefined> {
+  try {
+    const token = await auth.currentUser?.getIdToken();
+    const res = await fetch('/api/social/tiktok/renew', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      body: JSON.stringify({ session: account.session }),
+    });
+    if (!res.ok) return undefined;
+    const data = await res.json();
+    return { ...account, session: data.session, expires: data.expires };
+  } catch { return undefined; }
 }
 
 export async function postToSocial(

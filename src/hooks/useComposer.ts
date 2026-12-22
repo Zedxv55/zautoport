@@ -197,6 +197,8 @@ export function useComposer({
 
   // Selected clips are also kept in this browser's storage so a refresh does not lose them.
   const [draftsReady, setDraftsReady] = useState(false);
+  // Ask the browser not to clear stored clips when the disk gets tight.
+  useEffect(() => { void navigator.storage?.persist?.().catch(() => {}); }, []);
   const stored = useRef(new Set<string>());
   useEffect(() => {
     let dead = false;
@@ -230,7 +232,10 @@ export function useComposer({
       putDraft({
         id: v.id, uid, file: v.file, fileName: v.fileName, mimeType: v.mimeType, sizeBytes: v.sizeBytes,
         durationSec: v.durationSec, width: v.width, height: v.height,
-      }).catch(() => stored.current.delete(v.id));
+      }).catch(() => {
+        stored.current.delete(v.id);
+        setUploadError('เก็บสำเนา ' + v.fileName + ' ในเครื่องไม่ได้ (พื้นที่อาจเต็ม) ถ้ารีหรือปิดเว็บ คลิปนี้จะหาย');
+      });
     }
     for (const id of [...stored.current]) {
       if (want.has(id)) continue;

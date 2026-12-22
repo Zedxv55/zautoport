@@ -202,6 +202,7 @@ export function buildAuthorizeUrl(
 export interface ExchangeResult {
   accessToken: string;
   refreshToken: string;
+  refreshExpiresAtMs?: number;
   expiresAtMs: number;
   accountId: string;
   accountName: string;
@@ -443,6 +444,7 @@ export async function exchangeCodeAndFetchProfile(
   const tokenJson = (await tokenRes.json()) as {
     access_token?: string;
     refresh_token?: string;
+    refresh_expires_in?: number;
     expires_in?: number;
     open_id?: string;
     error_description?: string;
@@ -480,6 +482,7 @@ export async function exchangeCodeAndFetchProfile(
   return {
     accessToken: tokenJson.access_token,
     refreshToken: tokenJson.refresh_token || '',
+    refreshExpiresAtMs: tokenJson.refresh_token ? now + (tokenJson.refresh_expires_in ?? 31536000) * 1000 : undefined,
     expiresAtMs: now + (tokenJson.expires_in ?? 86400) * 1000,
     accountId: user?.open_id || tokenJson.open_id || '',
     accountName: user?.display_name || user?.username || creatorInfo.creatorNickname || 'บัญชี TikTok',

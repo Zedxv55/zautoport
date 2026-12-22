@@ -1,13 +1,15 @@
 import express, { type Express, type Request, type Response } from 'express';
 import { decryptSecret } from './crypto.ts';
 import { verifyFirebaseBearerToken } from './firebaseAdmin.ts';
-import { fetchTikTokCreatorInfo } from './oauth.ts';
+import { fetchTikTokCreatorInfo, refreshPlatformAccessToken } from './oauth.ts';
+import { providerKeys } from './browserConnect.ts';
+import { encryptSecret } from './crypto.ts';
 import { calculateTikTokChunks } from './publishers.ts';
 
 // Posting for accounts connected in this browser tab. The token travels as an encrypted
 // session held by the tab; nothing is stored. Video bytes go straight from the browser to
 // Facebook and TikTok. Instagram blocks browser uploads, so its bytes pass through in pieces.
-type Session = { uid: string; p: string; expires: number; token: string; accountId: string; pageTokens?: Record<string, string> };
+type Session = { uid: string; p: string; expires: number; token: string; accountId: string; pageTokens?: Record<string, string>; r?: string; rx?: number };
 type Data = Record<string, any>;
 
 class Problem extends Error {
@@ -72,6 +74,24 @@ export function registerSocialPost(app: Express) {
       }
     });
   }
+
+  // TikTok access tokens last a day. The refresh token lasts a year and lives only inside the encrypted session.
+  app.post('/api/social/tiktok/renew', async (req: Request, res: Response) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+      const uid = (await verifyFirebaseBearerToken(req.headers.authorization)).uid;
+      const old: Session = JSON.parse(decryptSecret(String(req.body?.session || '')));
+      if (old.uid !== uid || old.p !== 'tiktok' || !old.r || !(old.rx && old.rx > Date.now())) throw Error();
+      const keys = providerKeys('tiktok');
+      if (!keys) throw Error();
+      const fresh = await refreshPlatformAccessToken('tiktok', keys.id, keys.secret, old.token, old.r);
+      const rx = old.rx;
+      const session = encryptSecret(JSON.stringify({ ...old, token: fresh.accessToken, expires: fresh.expiresAtMs, r: fresh.refreshToken, rx }));
+      res.json({ session, expires: fresh.expiresAtMs });
+    } catch {
+      res.status(401).json({ error: 'ต่ออายุสิทธิ์ TikTok ไม่ได้ กรุณาเชื่อมบัญชีใหม่' });
+    }
+  });
 
   route('token', 'facebook', async (s, req) => {
     const token = s.pageTokens?.[String(req.body.pageId)];

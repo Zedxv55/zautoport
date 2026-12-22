@@ -52,8 +52,8 @@ export function registerBrowserConnect(app: Express) {
         ? await exchangeInstagramCode(req.body.code,keys.id,keys.secret)
         : await exchangeCodeAndFetchProfile(p,req.body.code,keys.id,keys.secret,ticket.verifier);
       if (!result.accountId) throw Error();
-      const session = encryptSecret(JSON.stringify({uid,p,expires:result.expiresAtMs,token:result.accessToken,accountId:result.accountId,pageTokens:result.pageTokens}));
-      res.json({session,accountName:result.accountName,accountId:result.accountId,accountAvatar:result.accountAvatar,expires:result.expiresAtMs,
+      const session = encryptSecret(JSON.stringify({uid,p,expires:result.expiresAtMs,token:result.accessToken,accountId:result.accountId,pageTokens:result.pageTokens,r:result.refreshToken||undefined,rx:result.refreshExpiresAtMs}));
+      res.json({session,accountName:result.accountName,accountId:result.accountId,accountAvatar:result.accountAvatar,expires:result.expiresAtMs,renewUntil:result.refreshToken?result.refreshExpiresAtMs:undefined,
         pages:result.pages,selectedPageId:result.pages.length===1?result.pages[0].id:'',creatorInfo:result.creatorInfo});
     } catch (e) {
       // Show what the platform said; it names the fix (wrong secret, missing permission).
