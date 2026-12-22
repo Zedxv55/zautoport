@@ -6,17 +6,19 @@ import type { ComposerSubmission } from '../hooks/useComposer';
 import { computeScheduledTimes, utcIsoToBangkokParts } from '../utils/scheduling';
 import { validateVideoForPlatform } from '../utils/validation';
 import { PlatformLogo } from './PlatformLogos';
+import type { useAutoQueue } from '../hooks/useAutoQueue';
 import { postToSocial, SocialError, type SocialSession } from '../lib/socialPost';
 import { PLATFORM_LABELS, type PlatformId } from '../types/autoport';
 
 export function PublishConfirmModal({
-  submission, uid, channel, social, targets, onRemaining, onUploaded, onSent, onReconnect, onSuccess, onClose,
+  submission, uid, channel, social, targets, onRemaining, onUploaded, onEnqueue, onSent, onReconnect, onSuccess, onClose,
 }: {
   channel: Channel | null;
   social: Partial<Record<PlatformId, SocialSession>>;
   targets: PlatformId[];
   onRemaining: (count: number) => void;
   onUploaded: (job: PostJobDoc) => void;
+  onEnqueue: (entries: Parameters<ReturnType<typeof useAutoQueue>['enqueue']>[0]) => Promise<void>;
   onSent: (ids: string[]) => void;
   onReconnect: () => void;
   submission: ComposerSubmission;
@@ -29,6 +31,7 @@ export function PublishConfirmModal({
   const [reconnect, setReconnect] = useState(false);
   const [blocked, setBlocked] = useState(false);
   const sent = useRef(new Set<string>());
+  const queued = useRef(new Set<string>());
   const current = useRef<AbortController | null>(null);
   useEffect(() => () => current.current?.abort(), []);
   const sending = !!progress;
@@ -74,7 +77,6 @@ export function PublishConfirmModal({
           try { metadata(upload); } catch (e) { errors.push((e as Error).message); }
         } else {
           if (!account || account.expires <= Date.now()) errors.push('กรุณาเชื่อมบัญชี ' + PLATFORM_LABELS[platform] + ' ใหม่');
-          if (!isNow) errors.push(PLATFORM_LABELS[platform] + ' โพสต์ได้แบบ "ตอนนี้" เท่านั้น ตั้งเวลาได้เฉพาะ YouTube');
         }
         return { key: platform + ':' + video.id, platform, video, upload, content, errors, warnings };
       }));
@@ -113,6 +115,20 @@ export function PublishConfirmModal({
             publishedId: id, publishedUrl: url, errorMessage: '',
           });
         };
+        const dueMs = upload.publishAt ? Date.parse(upload.publishAt) : 0;
+        const nativeFacebook = platform === 'facebook' && !isNow && dueMs - Date.now() > 11 * 60000;
+        if (platform !== 'youtube' && !isNow && !nativeFacebook) {
+          // Instagram and TikTok cannot schedule, so this page keeps the clip and posts it when the time comes.
+          await onEnqueue([{
+            batchId, platform, videoId: video.id, fileName: video.fileName, mimeType: video.mimeType,
+            sizeBytes: video.sizeBytes, durationSec: video.durationSec, file: video.file!,
+            caption: upload.description, options: opts, dueAt: dueMs,
+          }]);
+          sent.current.add(key);
+          queued.current.add(key);
+          if (targets.every((t) => sent.current.has(t + ':' + video.id))) onSent([video.id]);
+          continue;
+        }
         if (platform === 'youtube') {
           const result = await uploadYouTube(channel!, video.file!, upload, signal, report);
           record(result.id, 'https://youtu.be/' + result.id, result.publishAt);
@@ -120,11 +136,14 @@ export function PublishConfirmModal({
             throw new YouTubeError('YouTube รับคลิปแล้ว โปรดตรวจเวลาและการมองเห็นใน Studio ก่อนส่งคลิปอื่น', false, true);
           }
         } else {
-          const result = await postToSocial(platform, social[platform]!, video.file!, upload.description, opts, video.durationSec, signal, report);
-          record(result.id, result.url);
+          const result = await postToSocial(platform, social[platform]!, video.file!, upload.description, opts, video.durationSec, signal, report,
+            nativeFacebook ? Math.round(dueMs / 1000) : undefined);
+          record(result.id, result.url, nativeFacebook ? upload.publishAt : undefined);
         }
       }
-      onSuccess('ส่งสำเร็จ ' + sent.current.size + ' โพสต์');
+      const waiting = queued.current.size;
+      const done = sent.current.size - waiting;
+      onSuccess([done && 'ส่งสำเร็จ ' + done + ' โพสต์', waiting && 'เข้าคิว ' + waiting + ' โพสต์ เว็บจะโพสต์เมื่อถึงเวลา'].filter(Boolean).join(' · '));
     } catch (err) {
       if (err instanceof YouTubeError) {
         setError(err.message);
@@ -167,6 +186,9 @@ export function PublishConfirmModal({
             {t === 'facebook' && <p className="text-sm">เผยแพร่สาธารณะบนเพจ</p>}
           </section>)}
           <p className="text-muted text-sm">ส่งจากแท็บนี้ กรุณาเปิดแท็บไว้จนส่งครบ</p>
+          {!isNow && targets.some(t => t === 'instagram' || t === 'tiktok') && <p className="note note-warn">
+            Instagram และ TikTok ไม่มีระบบตั้งเวลา เว็บจะเก็บคลิปไว้ในเครื่องนี้และโพสต์เมื่อถึงเวลา ต้องเปิดเว็บทิ้งไว้
+            (ถ้าปิดไป จะโพสต์ต่อเมื่อเปิดเว็บอีกครั้ง) · YouTube และ Facebook ตั้งเวลาไว้ที่แพลตฟอร์ม ปิดเว็บได้</p>}
           {plan.items.map(({ key, platform, video, upload, errors, warnings }) => (
             <article key={key} className="p-4 bg-white rounded-2xl flex gap-3">
               <video src={video.previewUrl} muted playsInline controls preload="metadata" className="w-28 h-36 rounded-xl bg-ink" />
@@ -174,7 +196,7 @@ export function PublishConfirmModal({
                 <h3>{PLATFORM_LABELS[platform]}{platform === 'youtube' ? ' · ' + upload.title : ''}</h3>
                 <p className="text-sm text-muted">{video.fileName}</p>
                 <p className="whitespace-pre-wrap">{upload.description}</p>
-                <p className="text-sm font-semibold">{sent.current.has(key) ? 'รับแล้ว' :
+                <p className="text-sm font-semibold">{queued.current.has(key) ? 'เข้าคิวแล้ว' : sent.current.has(key) ? 'รับแล้ว' :
                   upload.publishAt ? utcIsoToBangkokParts(upload.publishAt).display : 'ตอนนี้เลย'}</p>
                 {warnings.map(msg => <p key={msg} className="text-sm text-muted">{msg}</p>)}
                 {errors.map(msg => <p key={msg} className="text-coral">{msg}</p>)}

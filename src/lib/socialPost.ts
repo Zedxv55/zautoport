@@ -36,6 +36,7 @@ async function waitFor(path: string, body: object, signal: AbortSignal) {
 export async function postToSocial(
   platform: SocialPlatform, account: SocialSession, file: File, caption: string,
   options: PlatformOptions, durationSec: number, signal: AbortSignal, report: (pct: number) => void,
+  facebookPublishAt?: number,
 ): Promise<{ id: string; url: string }> {
   const session = account.session;
 
@@ -46,6 +47,8 @@ export async function postToSocial(
     form.set('access_token', token);
     form.set('description', caption);
     form.set('source', file);
+    // Facebook holds the video and publishes it itself, even if this page is closed. Needs 10 minutes to 6 months ahead.
+    if (facebookPublishAt) { form.set('published', 'false'); form.set('scheduled_publish_time', String(facebookPublishAt)); }
     const unsure = 'การส่งไป Facebook ขาดช่วง ตรวจที่เพจก่อนส่งซ้ำ';
     // XMLHttpRequest, because fetch cannot report upload progress.
     const { ok, data } = await new Promise<{ ok: boolean; data: any }>((resolve, reject) => {

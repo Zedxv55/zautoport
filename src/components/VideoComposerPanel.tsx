@@ -30,7 +30,7 @@ import {
   type WorkspaceDoc,
   type YouTubePrivacy,
 } from '../types/autoport';
-import { utcIsoToBangkokParts } from '../utils/scheduling';
+import { getBangkokNowDateAndTime, utcIsoToBangkokParts } from '../utils/scheduling';
 import { PLATFORM_SPECS, formatDuration, formatFileSize } from '../utils/validation';
 import { PlatformLogo } from './PlatformLogos';
 import { Flaps, SkyDial, minutesOf, timeOf } from './Sky';
@@ -558,7 +558,8 @@ function TimeStep({
       )}
 
       {c.scheduleMode === 'staggered' && (
-        <div className="rise flex items-center gap-2">
+        <div className="rise space-y-2">
+        <div className="flex items-center gap-2">
           <span className="font-semibold whitespace-nowrap">เว้นคลิปละ</span>
           <input
             type="number"
@@ -578,6 +579,13 @@ function TimeStep({
             <option value="hours">ชั่วโมง</option>
             <option value="days">วัน</option>
           </select>
+        </div>
+        <button type="button" className="btn btn-soft btn-sm" onClick={() => {
+          const start = getBangkokNowDateAndTime(new Date(Date.now() + 5 * 60000));
+          c.setScheduledDate(start.date);
+          c.setScheduledTime(start.time);
+        }}>เริ่มคลิปแรกในอีก 5 นาที</button>
+        <p className="text-sm text-muted">{c.selected.length} คลิป · คลิปสุดท้ายออก {c.plan.times.length ? utcIsoToBangkokParts(c.plan.times[c.plan.times.length - 1]).display : '-'}</p>
         </div>
       )}
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import { AlertTriangle, CalendarClock, CheckCircle2, Clapperboard, Info, LogOut, X } from 'lucide-react';
 import { auth } from './lib/firebase';
@@ -99,9 +99,15 @@ function AutoportApp() {
 
   const recordUpload = useCallback((job: PostJobDoc) => {
     if (user && user.uid === job.ownerId && auth.currentUser?.uid === user.uid) {
-      setJobs(prev => [job, ...prev]);
+      setJobs(prev => prev.some(j => j.id === job.id) ? prev : [job, ...prev]);
     }
   }, [user]);
+
+  const updateJob = useCallback((id: string, patch: Partial<PostJobDoc>) => {
+    setJobs(prev => prev.map(j => j.id === id ? { ...j, ...patch } : j));
+  }, []);
+  const cancelQueued = useRef<(jobId: string) => void>(() => {});
+  const registerQueue = useCallback((cancel: (jobId: string) => void) => { cancelQueued.current = cancel; }, []);
 
   if (legalPage) {
     return (
@@ -231,6 +237,8 @@ function AutoportApp() {
             onSaveWorkspace={handleSaveWorkspace}
             key={user.uid}
             onUploaded={recordUpload}
+            onJobUpdate={updateJob}
+            onQueueControls={registerQueue}
             videos={videos}
             setVideos={setVideos}
             jobs={jobs}
@@ -248,6 +256,7 @@ function AutoportApp() {
           jobs={jobs}
           videos={videos}
           onCompose={() => setActiveTab('canvas')}
+          onCancel={(id) => cancelQueued.current(id)}
         />
       )}
     </div>

@@ -8,7 +8,7 @@ import { Flaps, PlaneIcon, useNow } from './Sky';
 const STATUS_META: Record<JobStatus, { label: string; color: string; lamp: string }> = {
   scheduled: { label: 'รอโพสต์', color: 'text-white', lamp: 'bg-white' },
   processing: { label: 'กำลังโพสต์', color: 'text-sun', lamp: 'bg-sun lamp-live' },
-  published: { label: 'YouTube รับแล้ว', color: 'text-[#6df0b8]', lamp: 'bg-[#6df0b8]' },
+  published: { label: 'ส่งแล้ว', color: 'text-[#6df0b8]', lamp: 'bg-[#6df0b8]' },
   failed: { label: 'ไม่สำเร็จ', color: 'text-[#ff9aa9]', lamp: 'bg-[#ff9aa9]' },
   cancelled: { label: 'ยกเลิกแล้ว', color: 'text-[#a7aecd]', lamp: 'bg-[#6f78a3]' },
 };
@@ -50,10 +50,12 @@ export function QueueHistoryView({
   jobs,
   videos,
   onCompose,
+  onCancel,
 }: {
   jobs: PostJobDoc[];
   videos: VideoAssetDoc[];
   onCompose: () => void;
+  onCancel: (jobId: string) => void;
 }) {
   const [viewMode, setViewMode] = useState<'table' | 'calendar'>('table');
   const [statusFilter, setStatusFilter] = useState<'all' | JobStatus>('all');
@@ -181,8 +183,10 @@ export function QueueHistoryView({
                   ดูโพสต์ <ExternalLink className="w-4 h-4" />
                 </a>
               )}
-              <a className="btn btn-sm bg-white/10 hover:bg-white/20" target="_blank" rel="noreferrer"
-                href={'https://studio.youtube.com/video/' + job.publishedId + '/edit'}>จัดการใน Studio</a>
+              {job.platform === 'youtube' && job.publishedId && <a className="btn btn-sm bg-white/10 hover:bg-white/20" target="_blank" rel="noreferrer"
+                href={'https://studio.youtube.com/video/' + job.publishedId + '/edit'}>จัดการใน Studio</a>}
+              {job.id.startsWith('q-') && (job.status === 'scheduled' || job.status === 'processing') &&
+                <button type="button" className="btn btn-sm bg-white/10 hover:bg-white/20" onClick={() => onCancel(job.id)}>ยกเลิก</button>}
             </div>
             {job.errorMessage && job.status !== 'published' && (
               <p className="col-span-full text-sm leading-relaxed text-[#ffb9c3] break-words">
@@ -198,7 +202,7 @@ export function QueueHistoryView({
   return (
     <div className="flex-1 overflow-y-auto bg-ink text-white pt-[92px] pb-10">
       <div className="max-w-5xl mx-auto px-4 sm:px-6 space-y-6">
-        <p className="text-sm text-[#dfe4f7]">ประวัติในแท็บนี้ · ตรวจการประมวลผล แก้เวลา หรือยกเลิกใน YouTube Studio</p>
+        <p className="text-sm text-[#dfe4f7]">ประวัติในแท็บนี้ · YouTube และ Facebook ที่ตั้งเวลาไว้ แก้หรือยกเลิกที่แพลตฟอร์มนั้น · Instagram และ TikTok เว็บจะโพสต์เองเมื่อถึงเวลา (เปิดเว็บทิ้งไว้)</p>
         {nextJob ? (
           <section className="rise flex flex-wrap items-end justify-between gap-5">
             <div className="min-w-0">

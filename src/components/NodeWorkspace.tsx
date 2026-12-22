@@ -33,6 +33,7 @@ import { PlatformSettingsDrawer } from './PlatformSettingsDrawer';
 import { PublishConfirmModal } from './PublishConfirmModal';
 import { Sky, PlaneShape, bangkokMinutes, minutesOf, useNow } from './Sky';
 import { VideoComposerPanel } from './VideoComposerPanel';
+import { useAutoQueue } from '../hooks/useAutoQueue';
 import { useComposer, type ComposerSubmission } from '../hooks/useComposer';
 import { utcIsoToBangkokParts } from '../utils/scheduling';
 import { PlatformCard, PlatformNode, type PlatformFlowNode } from './nodes/PlatformNode';
@@ -131,6 +132,8 @@ export function NodeWorkspace({
   setVideos,
   jobs,
   onNotify,
+  onJobUpdate,
+  onQueueControls,
   onNavigateQueue,
 }: {
   uid: string;
@@ -141,6 +144,8 @@ export function NodeWorkspace({
   setVideos: React.Dispatch<React.SetStateAction<VideoAssetDoc[]>>;
   jobs: PostJobDoc[];
   onNotify: (msg: { type: 'info' | 'error' | 'success'; text: string }) => void;
+  onJobUpdate: (id: string, patch: Partial<PostJobDoc>) => void;
+  onQueueControls: (cancel: (jobId: string) => void) => void;
   onNavigateQueue: () => void;
 }) {
   const [settingsPlatform, setSettingsPlatform] = useState<PlatformId | null>(null);
@@ -182,6 +187,9 @@ export function NodeWorkspace({
       tokenExpiresAt: new Date(channel.expires).toISOString(), lastError: '',
     } satisfies PlatformConnectionDoc } : {}),
   }), [channel, social, uid]);
+
+  const queue = useAutoQueue({ uid, social, onJob: onUploaded, onJobUpdate, onNotify });
+  useEffect(() => onQueueControls(queue.cancel), [onQueueControls, queue.cancel]);
 
   const composer = useComposer({
     uid,
@@ -275,7 +283,7 @@ export function NodeWorkspace({
     return () => clearTimeout(timer);
   }, [channel, pendingSubmission]);
 
-  const badge = remaining || composer.selected.length;
+  const badge = remaining || composer.selected.length || queue.waiting;
   useEffect(() => {
     document.title = badge ? '(' + badge + ') zautoport' : 'zautoport';
     return () => { document.title = 'zautoport'; };
@@ -560,6 +568,7 @@ export function NodeWorkspace({
         targets={activePlatforms.filter((p) => connections[p])}
         onRemaining={setRemaining}
         onUploaded={onUploaded}
+        onEnqueue={queue.enqueue}
         onSent={composer.clearSent}
         onReconnect={() => { setPendingSubmission(null); disconnect(); setSettingsPlatform("youtube"); }}
         submission={pendingSubmission}
