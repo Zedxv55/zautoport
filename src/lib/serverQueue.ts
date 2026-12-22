@@ -12,7 +12,7 @@ export interface ServerJob {
 async function post<T = any>(path: string, body: object = {}): Promise<T> {
   const token = await auth.currentUser?.getIdToken();
   const res = await fetch('/api/queue/' + path, {
-    method: 'POST', body: JSON.stringify(body),
+    method: 'POST', body: JSON.stringify(body), signal: AbortSignal.timeout(30000),
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
   });
   const data = await res.json().catch(() => ({}));

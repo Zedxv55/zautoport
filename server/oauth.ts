@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { FacebookPageSummary, PlatformId, TikTokCreatorInfo } from '../src/types/autoport.ts';
+import { timedFetch } from './http.ts';
 
 const STATE_TTL_MS = 10 * 60 * 1000;
 const MAX_PENDING_STATES = 1000;
@@ -232,7 +233,7 @@ export async function exchangeCodeAndFetchProfile(
     });
     if (codeVerifier) body.set('code_verifier', codeVerifier);
 
-    const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+    const tokenRes = await timedFetch('https://oauth2.googleapis.com/token', {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body,
@@ -248,7 +249,7 @@ export async function exchangeCodeAndFetchProfile(
       throw new Error(tokenJson.error_description || tokenJson.error || 'แลกเปลี่ยนโทเค็น YouTube ไม่สำเร็จ');
     }
 
-    const chRes = await fetch(
+    const chRes = await timedFetch(
       'https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true',
       {
         headers: { Authorization: `Bearer ${tokenJson.access_token}` },
@@ -282,7 +283,7 @@ export async function exchangeCodeAndFetchProfile(
       redirect_uri: redirectUri,
       code,
     });
-    const shortRes = await fetch(
+    const shortRes = await timedFetch(
       `https://graph.facebook.com/v22.0/oauth/access_token?${params.toString()}`,
     );
     const shortJson = (await shortRes.json()) as {
@@ -301,7 +302,7 @@ export async function exchangeCodeAndFetchProfile(
       client_secret: clientSecret,
       fb_exchange_token: shortJson.access_token,
     });
-    const llRes = await fetch(
+    const llRes = await timedFetch(
       `https://graph.facebook.com/v22.0/oauth/access_token?${llParams.toString()}`,
     );
     const llJson = (await llRes.json()) as {
@@ -311,7 +312,7 @@ export async function exchangeCodeAndFetchProfile(
     const userToken = llJson.access_token || shortJson.access_token;
     const expiresInSec = llJson.expires_in || shortJson.expires_in || 5184000;
 
-    const meRes = await fetch(
+    const meRes = await timedFetch(
       `https://graph.facebook.com/v22.0/me?fields=id,name,picture{url}&access_token=${encodeURIComponent(userToken)}`,
     );
     const meJson = (await meRes.json()) as {
@@ -320,7 +321,7 @@ export async function exchangeCodeAndFetchProfile(
       picture?: { data?: { url?: string } };
     };
 
-    const pagesRes = await fetch(
+    const pagesRes = await timedFetch(
       `https://graph.facebook.com/v22.0/me/accounts?fields=id,name,category,access_token,picture{url}&access_token=${encodeURIComponent(userToken)}`,
     );
     const pagesJson = (await pagesRes.json()) as {
@@ -368,7 +369,7 @@ export async function exchangeCodeAndFetchProfile(
       redirect_uri: redirectUri,
       code,
     });
-    const tokenRes = await fetch('https://api.instagram.com/oauth/access_token', {
+    const tokenRes = await timedFetch('https://api.instagram.com/oauth/access_token', {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: form,
@@ -388,7 +389,7 @@ export async function exchangeCodeAndFetchProfile(
       client_secret: clientSecret,
       access_token: tokenJson.access_token,
     });
-    const llRes = await fetch(
+    const llRes = await timedFetch(
       `https://graph.instagram.com/access_token?${llParams.toString()}`,
     );
     const llJson = (await llRes.json()) as {
@@ -398,7 +399,7 @@ export async function exchangeCodeAndFetchProfile(
     const finalToken = llJson.access_token || tokenJson.access_token;
     const expiresInSec = llJson.expires_in || 5184000;
 
-    const meRes = await fetch(
+    const meRes = await timedFetch(
       `https://graph.instagram.com/v22.0/me?fields=id,username,name,profile_picture_url,account_type&access_token=${encodeURIComponent(finalToken)}`,
     );
     const meJson = (await meRes.json()) as {
@@ -436,7 +437,7 @@ export async function exchangeCodeAndFetchProfile(
   });
   if (codeVerifier) form.set('code_verifier', codeVerifier);
 
-  const tokenRes = await fetch('https://open.tiktokapis.com/v2/oauth/token/', {
+  const tokenRes = await timedFetch('https://open.tiktokapis.com/v2/oauth/token/', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: form,
@@ -454,7 +455,7 @@ export async function exchangeCodeAndFetchProfile(
     throw new Error(tokenJson.error_description || tokenJson.error || 'แลกเปลี่ยนโทเค็น TikTok ไม่สำเร็จ');
   }
 
-  const userRes = await fetch(
+  const userRes = await timedFetch(
     'https://open.tiktokapis.com/v2/user/info/?fields=open_id,avatar_url,display_name,username',
     {
       headers: { Authorization: `Bearer ${tokenJson.access_token}` },
@@ -494,7 +495,7 @@ export async function exchangeCodeAndFetchProfile(
 }
 
 export async function fetchTikTokCreatorInfo(accessToken: string): Promise<TikTokCreatorInfo> {
-  const res = await fetch('https://open.tiktokapis.com/v2/post/publish/creator_info/query/', {
+  const res = await timedFetch('https://open.tiktokapis.com/v2/post/publish/creator_info/query/', {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -545,7 +546,7 @@ export async function refreshPlatformAccessToken(
     if (!refreshToken) {
       throw new Error('ไม่มี Refresh Token ของ YouTube กรุณาเชื่อมต่อใหม่');
     }
-    const res = await fetch('https://oauth2.googleapis.com/token', {
+    const res = await timedFetch('https://oauth2.googleapis.com/token', {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
@@ -576,7 +577,7 @@ export async function refreshPlatformAccessToken(
     if (!refreshToken) {
       throw new Error('ไม่มี Refresh Token ของ TikTok กรุณาเชื่อมต่อใหม่');
     }
-    const res = await fetch('https://open.tiktokapis.com/v2/oauth/token/', {
+    const res = await timedFetch('https://open.tiktokapis.com/v2/oauth/token/', {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
@@ -608,7 +609,7 @@ export async function refreshPlatformAccessToken(
       grant_type: 'ig_refresh_token',
       access_token: currentAccessToken,
     });
-    const res = await fetch(`https://graph.instagram.com/refresh_access_token?${params.toString()}`);
+    const res = await timedFetch(`https://graph.instagram.com/refresh_access_token?${params.toString()}`);
     const json = (await res.json()) as {
       access_token?: string;
       expires_in?: number;
@@ -626,7 +627,7 @@ export async function refreshPlatformAccessToken(
 
   // Facebook long-lived user tokens cannot be silently refreshed after expiration without re-auth;
   // verify validity via debug/me call.
-  const verifyRes = await fetch(
+  const verifyRes = await timedFetch(
     `https://graph.facebook.com/v22.0/me?fields=id&access_token=${encodeURIComponent(currentAccessToken)}`,
   );
   if (!verifyRes.ok) {

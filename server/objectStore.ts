@@ -1,4 +1,5 @@
 import { createHash, createHmac } from 'node:crypto';
+import { timedFetch } from './http.ts';
 
 export interface StoredObject { key: string; size: number; lastModified: number }
 /** The small slice of S3 that the queue needs. R2 implements it; tests use memory. */
@@ -71,13 +72,13 @@ export function r2Store(cfg: R2Config): Store {
     const payloadHash = sha(body ?? '');
     const headers = { host, 'x-amz-content-sha256': payloadHash, 'x-amz-date': amz };
     const qs = queryString(query);
-    return fetch('https://' + host + encPath(pathOf(key)) + (qs ? '?' + qs : ''), {
+    return timedFetch('https://' + host + encPath(pathOf(key)) + (qs ? '?' + qs : ''), {
       method, body: body as BodyInit | undefined,
       headers: {
         ...extra, 'x-amz-content-sha256': payloadHash, 'x-amz-date': amz,
         Authorization: authorization({ ...base, method, path: pathOf(key), amz, query, headers, payloadHash }),
       },
-    });
+    }, 30000);
   }
 
   const presign = (method: 'GET' | 'PUT', key: string, seconds: number) =>

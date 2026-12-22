@@ -1,4 +1,5 @@
 import { buildAuthorizeUrl, getRedirectUri, type ExchangeResult } from './oauth.ts';
+import { timedFetch } from './http.ts';
 
 // New Meta apps cannot use Instagram Login, so Instagram is connected through
 // Facebook Login for Business: the same app keys, a separate configuration.
@@ -13,7 +14,7 @@ export function instagramAuthorizeUrl(appId: string, configId: string, state: st
 }
 
 async function get(path: string, params: Record<string, string>) {
-  const res = await fetch(graph + path + '?' + new URLSearchParams(params));
+  const res = await timedFetch(graph + path + '?' + new URLSearchParams(params));
   const data = (await res.json()) as Record<string, any>;
   if (!res.ok || data.error) throw Error(data.error?.message || 'Meta ปฏิเสธคำขอ (' + res.status + ')');
   return data;

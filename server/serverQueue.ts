@@ -7,6 +7,7 @@ import { refreshPlatformAccessToken } from './oauth.ts';
 import { call, digits, json, Problem, type Data, type Session } from './platformCall.ts';
 import { startTikTokUpload, tikTokStatus } from './tiktokPost.ts';
 import { r2ConfigFromEnv, r2Store, type Store } from './objectStore.ts';
+import { timedFetch } from './http.ts';
 
 // Posts that wait on the server, so Instagram and TikTok go out even when no browser is open.
 // Only admins may use it (ADMIN_EMAILS), and the clip store is capped, so strangers cannot fill it.
@@ -112,10 +113,10 @@ export async function step(store: Store, job: Job, deadline: number): Promise<vo
     while (job.state.next < job.state.ranges.length && Date.now() < deadline) {
       const { start, end } = job.state.ranges[job.state.next];
       const piece = await store.range(key, start, end);
-      const res = await fetch(job.state.uploadUrl, {
+      const res = await timedFetch(job.state.uploadUrl, {
         method: 'PUT', body: Buffer.from(piece),
         headers: { 'Content-Type': job.mimeType, 'Content-Range': `bytes ${start}-${end}/${job.size}` },
-      });
+      }, 55000);
       if (!res.ok) throw new Problem('TikTok ไม่รับไฟล์คลิป (' + res.status + ')');
       job.state.next += 1;
     }

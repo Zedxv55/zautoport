@@ -14,7 +14,8 @@ export class SocialError extends Error {
 async function api(path: string, init: { body: BodyInit; headers: Record<string, string> }, signal: AbortSignal) {
   const token = await auth.currentUser?.getIdToken();
   const res = await fetch('/api/social/' + path, {
-    method: 'POST', body: init.body, signal, headers: { ...init.headers, Authorization: 'Bearer ' + token },
+    method: 'POST', body: init.body, signal: AbortSignal.any([signal, AbortSignal.timeout(120000)]),
+    headers: { ...init.headers, Authorization: 'Bearer ' + token },
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new SocialError(data.error || 'ส่งคลิปไม่สำเร็จ', !!data.uncertain);
@@ -104,7 +105,7 @@ export async function postToSocial(
   const started = await send('tiktok/start', { session, caption, options, size: file.size, duration: durationSec }, signal);
   for (const { start, end } of started.ranges as Array<{ start: number; end: number }>) {
     const res = await fetch(started.uploadUrl, {
-      method: 'PUT', signal, body: file.slice(start, end + 1),
+      method: 'PUT', signal: AbortSignal.any([signal, AbortSignal.timeout(300000)]), body: file.slice(start, end + 1),
       headers: { 'Content-Type': file.type || 'video/mp4', 'Content-Range': 'bytes ' + start + '-' + end + '/' + file.size },
     });
     if (!res.ok) throw new SocialError('TikTok ไม่รับไฟล์คลิป (' + res.status + ')');

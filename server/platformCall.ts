@@ -1,3 +1,4 @@
+import { timedFetch } from './http.ts';
 // Small helpers shared by every route that talks to Facebook, Instagram or TikTok.
 export type Data = Record<string, any>;
 export type Session = {
@@ -24,7 +25,7 @@ export const REASONS: Record<string, string> = {
 };
 
 export async function call(url: string, init: RequestInit): Promise<Data> {
-  const res = await fetch(url, init);
+  const res = await timedFetch(url, init);
   const data = (await res.json().catch(() => ({}))) as Data;
   const code = data.error?.code;
   if (!res.ok || (code && code !== 'ok')) {

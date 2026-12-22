@@ -2,6 +2,7 @@ import type { PlatformConnectionDoc, PostJobDoc } from '../src/types/autoport.ts
 import { createTemporaryStorageReadUrl } from './firebaseAdmin.ts';
 import { fetchTikTokCreatorInfo, refreshPlatformAccessToken } from './oauth.ts';
 import { decryptSecret, encryptSecret } from './crypto.ts';
+import { timedFetch } from './http.ts';
 
 export interface PlatformSecretRecord {
   ownerId: string;
@@ -65,7 +66,7 @@ async function fetchStorageByteRange(
   start: number,
   end: number,
 ): Promise<Uint8Array> {
-  const res = await fetch(signedUrl, {
+  const res = await timedFetch(signedUrl, {
     headers: { Range: `bytes=${start}-${end}` },
   });
   if (!res.ok && res.status !== 206) {
@@ -180,7 +181,7 @@ export async function publishJobToPlatform(
     const privacyStatus = job.platformOptions.youtubePrivacy || 'private';
     const selfDeclaredMadeForKids = Boolean(job.platformOptions.youtubeMadeForKids);
 
-    const initRes = await fetch(
+    const initRes = await timedFetch(
       'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status',
       {
         method: 'POST',
@@ -226,7 +227,7 @@ export async function publishJobToPlatform(
       const isFinal = end === total - 1;
       let putRes: Response;
       try {
-        putRes = await fetch(uploadUrl, {
+        putRes = await timedFetch(uploadUrl, {
           method: 'PUT',
           headers: {
             'Content-Length': String(bytes.byteLength),
@@ -288,7 +289,7 @@ export async function publishJobToPlatform(
     const signedUrl = await createTemporaryStorageReadUrl(job.storagePath, 45);
 
     // Step 1: start
-    const startRes = await fetch(`https://graph.facebook.com/v22.0/${encodeURIComponent(pageId)}/video_reels`, {
+    const startRes = await timedFetch(`https://graph.facebook.com/v22.0/${encodeURIComponent(pageId)}/video_reels`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -306,12 +307,12 @@ export async function publishJobToPlatform(
     }
 
     // Step 2: stream binary to rupload.facebook.com
-    const storageStreamRes = await fetch(signedUrl);
+    const storageStreamRes = await timedFetch(signedUrl);
     if (!storageStreamRes.ok || !storageStreamRes.body) {
       throw new PublishError('ไม่สามารถดึงสตรีมวิดีโอจาก Firebase Storage ได้', { retryable: true });
     }
 
-    const uploadRes = await fetch(startJson.upload_url, {
+    const uploadRes = await timedFetch(startJson.upload_url, {
       method: 'POST',
       headers: {
         Authorization: `OAuth ${pageToken}`,
@@ -332,7 +333,7 @@ export async function publishJobToPlatform(
     // Step 3: finish
     let finishRes: Response;
     try {
-      finishRes = await fetch(`https://graph.facebook.com/v22.0/${encodeURIComponent(pageId)}/video_reels`, {
+      finishRes = await timedFetch(`https://graph.facebook.com/v22.0/${encodeURIComponent(pageId)}/video_reels`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -382,7 +383,7 @@ export async function publishJobToPlatform(
 
     if (!containerId) {
       const signedUrl = await createTemporaryStorageReadUrl(job.storagePath, 45);
-      const createRes = await fetch(
+      const createRes = await timedFetch(
         `https://graph.instagram.com/v22.0/${encodeURIComponent(igUserId)}/media`,
         {
           method: 'POST',
@@ -410,7 +411,7 @@ export async function publishJobToPlatform(
     }
 
     // Check container status
-    const statusRes = await fetch(
+    const statusRes = await timedFetch(
       `https://graph.instagram.com/v22.0/${encodeURIComponent(containerId)}?fields=status_code,status&access_token=${encodeURIComponent(accessToken)}`,
     );
     const statusJson = (await statusRes.json()) as {
@@ -437,7 +438,7 @@ export async function publishJobToPlatform(
     // Publish container once FINISHED
     let pubRes: Response;
     try {
-      pubRes = await fetch(
+      pubRes = await timedFetch(
         `https://graph.instagram.com/v22.0/${encodeURIComponent(igUserId)}/media_publish`,
         {
           method: 'POST',
@@ -469,7 +470,7 @@ export async function publishJobToPlatform(
 
     let permalink = 'https://www.instagram.com/';
     try {
-      const linkRes = await fetch(
+      const linkRes = await timedFetch(
         `https://graph.instagram.com/v22.0/${encodeURIComponent(pubJson.id)}?fields=permalink&access_token=${encodeURIComponent(accessToken)}`,
       );
       if (linkRes.ok) {
@@ -517,7 +518,7 @@ export async function publishJobToPlatform(
       ? true
       : !job.platformOptions.tiktokAllowStitch;
 
-    const initRes = await fetch('https://open.tiktokapis.com/v2/post/publish/video/init/', {
+    const initRes = await timedFetch('https://open.tiktokapis.com/v2/post/publish/video/init/', {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${accessToken}`,
@@ -563,7 +564,7 @@ export async function publishJobToPlatform(
 
     for (const range of ranges) {
       const chunkBytes = await fetchStorageByteRange(signedUrl, range.start, range.end);
-      const putRes = await fetch(uploadUrl, {
+      const putRes = await timedFetch(uploadUrl, {
         method: 'PUT',
         headers: {
           'Content-Type': job.videoMimeType || 'video/mp4',
@@ -582,7 +583,7 @@ export async function publishJobToPlatform(
   }
 
   // Poll TikTok publish status
-  const statusRes = await fetch('https://open.tiktokapis.com/v2/post/publish/status/fetch/', {
+  const statusRes = await timedFetch('https://open.tiktokapis.com/v2/post/publish/status/fetch/', {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${accessToken}`,
