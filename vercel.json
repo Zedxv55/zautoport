@@ -1,5 +1,6 @@
 {
   "buildCommand": "npm run build",
+  "regions": ["sin1"],
   "functions": {
     "api/index.js": {
       "includeFiles": "{firebase-applet-config.json,build/autoport.cjs}",
