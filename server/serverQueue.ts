@@ -276,9 +276,11 @@ export function registerServerQueue(app: Express, getStore: () => Store | undefi
     if (!store) return void res.status(503).json({ error: 'not configured' });
     try {
       // Remember when the scheduler last knocked, so a stopped scheduler is easy to spot.
-      if (/cloudflare/i.test(req.get('user-agent') || '')) await store.put('locks/cron-seen.json', JSON.stringify({ at: Date.now() }));
+      const ua = (req.get('user-agent') || '').slice(0, 60);
+      if (req.get('cf-worker') || /cloudflare/i.test(ua)) await store.put('locks/cron-seen.json', JSON.stringify({ at: Date.now(), ua }));
+      else await store.put('locks/last-caller.json', JSON.stringify({ at: Date.now(), ua, cf: req.get('cf-worker') || '' }));
       const seen = await readJson<{ at: number }>(store, 'locks/cron-seen.json');
-      res.json({ ...(await runQueue(store)), cronSeenAt: seen?.at ?? null });
+      res.json({ ...(await runQueue(store)), cronSeenAt: seen?.at ?? null, lastCaller: await readJson(store, 'locks/last-caller.json') });
     } catch (e) { console.error('queue run failed', e); res.status(500).json({ error: 'run failed', detail: e instanceof Error ? e.message.slice(0, 120) : '' }); }
   });
 }
