@@ -1,17 +1,21 @@
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
-import { Settings } from 'lucide-react';
+import { Copy, Settings, Trash2 } from 'lucide-react';
 import { PLATFORM_LABELS, type PlatformConnectionDoc, type PlatformId } from '../../types/autoport';
 import { PlatformLogo } from '../PlatformLogos';
 
 export interface PlatformCardProps {
   platform: PlatformId;
+  /** 'youtube' for the original card, 'youtube#2' for a copy. */
+  nodeKey: string;
   connection?: PlatformConnectionDoc;
   connecting?: boolean;
   active: boolean;
-  onConnect: (platform: PlatformId) => void;
-  onToggle: (platform: PlatformId) => void;
-  onOpenSettings: (platform: PlatformId) => void;
+  onConnect: (key: string) => void;
+  onToggle: (key: string) => void;
+  onOpenSettings: (key: string) => void;
   onSelectFacebookPage: (pageId: string) => void;
+  onDuplicate: (key: string) => void;
+  onRemoveNode: (key: string) => void;
 }
 
 export interface PlatformNodeData extends PlatformCardProps, Record<string, unknown> {
@@ -29,6 +33,9 @@ export function getPlatformStatusMeta(connection?: PlatformConnectionDoc) {
 
 export function PlatformCard({
   platform,
+  nodeKey,
+  onDuplicate,
+  onRemoveNode,
   connection,
   connecting,
   active,
@@ -39,7 +46,8 @@ export function PlatformCard({
 }: PlatformCardProps) {
   const meta = getPlatformStatusMeta(connection);
   const isConnected = connection?.status === 'connected';
-  const name = PLATFORM_LABELS[platform];
+  const copyNo = nodeKey.split('#')[1];
+  const name = PLATFORM_LABELS[platform] + (copyNo ? ' ' + copyNo : '');
 
   return (
     <>
@@ -73,7 +81,7 @@ export function PlatformCard({
         </div>
         <button
           type="button"
-          onClick={() => onOpenSettings(platform)}
+          onClick={() => onOpenSettings(nodeKey)}
           aria-label={`ตั้งค่า ${name}`}
           className="nodrag icon-btn"
         >
@@ -112,7 +120,7 @@ export function PlatformCard({
                 role="switch"
                 aria-checked={active}
                 aria-label={`ส่งคลิปไป ${name}`}
-                onClick={() => onToggle(platform)}
+                onClick={() => onToggle(nodeKey)}
                 className="switch"
               />
             </div>
@@ -121,12 +129,24 @@ export function PlatformCard({
           <button
             type="button"
             disabled={connecting && platform === 'youtube'}
-            onClick={() => onConnect(platform)}
+            onClick={() => onConnect(nodeKey)}
             className="btn btn-ink w-full"
           >
             {connecting ? 'กำลังเชื่อม...' : platform === 'youtube' ? 'เชื่อมผ่าน Google' : 'เชื่อมบัญชี'}
           </button>
         )}
+        <div className="flex items-center gap-4 text-sm text-muted">
+          <button type="button" onClick={() => onDuplicate(nodeKey)} aria-label={`คัดลอกการ์ด ${name}`}
+            title="คัดลอกการ์ด หรือกด Ctrl+C แล้ว Ctrl+V" className="flex items-center gap-1 underline">
+            <Copy className="w-4 h-4" />คัดลอกการ์ด
+          </button>
+          {copyNo && (
+            <button type="button" onClick={() => onRemoveNode(nodeKey)} aria-label={`ลบการ์ด ${name}`}
+              title="ลบการ์ดนี้" className="flex items-center gap-1 underline text-coral">
+              <Trash2 className="w-4 h-4" />ลบการ์ด
+            </button>
+          )}
+        </div>
       </div>
     </>
   );
@@ -135,13 +155,13 @@ export function PlatformCard({
 export function PlatformNode({ data }: NodeProps<PlatformFlowNode>) {
   return (
     <div
-      data-testid={`platform-node-${data.platform}`}
+      data-testid={`platform-node-${data.nodeKey}`}
       className={`sheet w-[270px] transition-transform duration-300 ${data.active ? '' : 'scale-[0.97]'}`}
     >
       <Handle
         type="target"
         position={data.side === 'left' ? Position.Right : Position.Left}
-        id={`target-${data.platform}`}
+        id={`target-${data.nodeKey}`}
         className={data.connection?.status === 'connected' ? '' : 'is-off'}
       />
       <PlatformCard {...data} />

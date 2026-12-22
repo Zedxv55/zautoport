@@ -7,6 +7,8 @@ export interface QueueItem {
   uid: string;
   batchId: string;
   platform: SocialPlatform;
+  /** Card the post belongs to ('tiktok#2'); older items have none and use the platform name. */
+  nodeKey?: string;
   videoId: string;
   fileName: string;
   mimeType: string;

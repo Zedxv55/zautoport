@@ -13,12 +13,13 @@ const tools = {
   tiktok: 'https://www.tiktok.com/tiktokstudio/upload',
 };
 
-export function PlatformSettingsDrawer({ platform, connection, onClose, onConnect, onDisconnect,
+export function PlatformSettingsDrawer({ platform, nodeKey, connection, onClose, onConnect, onDisconnect,
   error, busy, video, caption, session, onRemoveSocial }: {
   platform: PlatformId;
+  nodeKey: string;
   connection?: PlatformConnectionDoc;
   onClose: () => void;
-  onConnect: (platform: PlatformId) => void;
+  onConnect: (key: string) => void;
   onDisconnect: () => void;
   error: string;
   busy: boolean;
@@ -28,7 +29,7 @@ export function PlatformSettingsDrawer({ platform, connection, onClose, onConnec
   onRemoveSocial:()=>void;
 }) {
   const [copied, setCopied] = useState('');
-  const name = PLATFORM_LABELS[platform];
+  const name = PLATFORM_LABELS[platform] + (nodeKey.includes('#') ? ' ' + nodeKey.split('#')[1] : '');
   return (
     <div role="dialog" aria-modal="true" aria-label={'จัดการ ' + name}
       className="backdrop fixed inset-0 z-50 flex justify-end">
@@ -47,7 +48,7 @@ export function PlatformSettingsDrawer({ platform, connection, onClose, onConnec
             <p>Google จะให้คุณเลือกช่องและอนุญาตให้อ่านข้อมูลช่องกับอัปโหลดคลิป
               สิทธิ์จำไว้ในเครื่องนี้ประมาณ 1 ชั่วโมง เมื่อหมดอายุให้เชื่อมใหม่</p>
             {error && <p className="note note-bad" role="alert">{error}</p>}
-            <button type="button" className="btn btn-ink w-full" disabled={busy} onClick={() => onConnect(platform)}>
+            <button type="button" className="btn btn-ink w-full" disabled={busy} onClick={() => onConnect(nodeKey)}>
               {busy ? 'กำลังเชื่อม…' : connection ? 'เปลี่ยนช่องผ่าน Google' : 'เชื่อมผ่าน Google'}
             </button>
             {connection && <button className="btn btn-soft w-full" onClick={onDisconnect}>ถอดช่องออกจากเครื่องนี้</button>}
@@ -55,7 +56,7 @@ export function PlatformSettingsDrawer({ platform, connection, onClose, onConnec
               className="block text-sm underline">จัดการหรือเพิกถอนสิทธิ์ที่ Google</a>
           </>
         )}
-        {platform !== 'youtube' && <SocialLogin key={platform + "-login"} platform={platform} session={session} busy={busy} error={error} onConnect={onConnect} onRemove={onRemoveSocial}/>}
+        {platform !== 'youtube' && <SocialLogin key={nodeKey + "-login"} platform={platform} nodeKey={nodeKey} session={session} busy={busy} error={error} onConnect={onConnect} onRemove={onRemoveSocial}/>}
         <hr className="border-line" />
         <h3 className="text-lg">โพสต์ด้วยตนเอง</h3>
         <p className="text-muted">เปิด {name} ในแท็บใหม่ แล้วเลือกไฟล์และตรวจบัญชีก่อนโพสต์

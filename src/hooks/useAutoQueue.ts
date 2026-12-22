@@ -24,7 +24,7 @@ type NewItem = Omit<QueueItem, 'id' | 'uid' | 'status'>;
  */
 export function useAutoQueue({ uid, social, onJob, onJobUpdate, onNotify }: {
   uid: string;
-  social: Partial<Record<PlatformId, SocialSession>>;
+  social: Record<string, SocialSession>;
   onJob: (job: PostJobDoc) => void;
   onJobUpdate: (id: string, patch: Partial<PostJobDoc>) => void;
   onNotify: (msg: { type: 'info' | 'error' | 'success'; text: string }) => void;
@@ -50,7 +50,7 @@ export function useAutoQueue({ uid, social, onJob, onJobUpdate, onNotify }: {
       const groups = new Map<string, QueueItem[]>();
       for (const item of list) {
         if (item.status === 'sending') continue;
-        const key = item.batchId + item.platform;
+        const key = item.batchId + (item.nodeKey || item.platform);
         groups.set(key, [...(groups.get(key) || []), item]);
       }
       for (const group of groups.values()) {
@@ -87,17 +87,17 @@ export function useAutoQueue({ uid, social, onJob, onJobUpdate, onNotify }: {
     const due = itemsRef.current.filter(i => i.status === 'waiting' && i.dueAt <= Date.now())
       .sort((a, b) => a.dueAt - b.dueAt);
     for (const item of due) {
-      const account = socialRef.current[item.platform];
+      const account = socialRef.current[item.nodeKey || item.platform];
       if (!account || account.expires <= Date.now()) {
         // The workspace is renewing it; stay quiet while a renewal is still possible.
         if (account?.renewUntil && account.renewUntil > Date.now()) continue;
-        if (!warned.current.has(item.platform)) {
-          warned.current.add(item.platform);
+        if (!warned.current.has(item.nodeKey || item.platform)) {
+          warned.current.add(item.nodeKey || item.platform);
           callbacks.current.onNotify({ type: 'error', text: 'ถึงเวลาโพสต์แล้วแต่สิทธิ์ ' + item.platform + ' หมดอายุ กดเชื่อมบัญชีใหม่ คิวจะโพสต์ต่อเอง' });
         }
         continue;
       }
-      warned.current.delete(item.platform);
+      warned.current.delete(item.nodeKey || item.platform);
       busy.current = true;
       const controller = new AbortController();
       current.current = { id: item.id, controller };

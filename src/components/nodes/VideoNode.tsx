@@ -9,7 +9,7 @@ import { Flaps, PlaneIcon } from '../Sky';
 
 export interface VideoNodeData extends Record<string, unknown> {
   c: Composer;
-  onTogglePlatform: (p: PlatformId) => void;
+  onTogglePlatform: (key: string) => void;
   onLaunch: () => void;
 }
 

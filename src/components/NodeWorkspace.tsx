@@ -5,6 +5,7 @@ import {
   EdgeLabelRenderer,
   NodeChangeset,
   ReactFlow,
+  SelectionMode,
   getBezierPath,
   type Connection,
   type Edge,
@@ -19,6 +20,8 @@ import { type Channel, YouTubeError } from '../lib/youtube';
 import {
   PLATFORM_LABELS,
   PLATFORM_ORDER,
+  platformOf,
+  type NodePosition,
   type PlatformConnectionDoc,
   type PlatformId,
   type PostJobDoc,
@@ -148,14 +151,17 @@ export function NodeWorkspace({
   onQueueControls: (cancel: (jobId: string) => void) => void;
   onNavigateQueue: () => void;
 }) {
-  const [settingsPlatform, setSettingsPlatform] = useState<PlatformId | null>(null);
-  const [connectingPlatform, setConnectingPlatform] = useState<PlatformId | null>(null);
+  const [settingsPlatform, setSettingsPlatform] = useState<string | null>(null);
+  const [connectingPlatform, setConnectingPlatform] = useState<string | null>(null);
   const [pendingSubmission, setPendingSubmission] = useState<ComposerSubmission | null>(null);
 
   const [saved] = useState(() => loadAccounts(uid));
-  const [positions, setPositions] = useState(workspace.nodePositions);
-  const [activePlatforms, setActivePlatforms] = useState<PlatformId[]>(() => [
-    ...(Object.keys(saved.social) as PlatformId[]), ...(saved.youtube ? ['youtube' as const] : []),
+  const [positions, setPositions] = useState<Record<string, NodePosition>>({ ...workspace.nodePositions, ...saved.layout.positions });
+  // Copies of platform cards ('youtube#2'). Each copy holds its own account.
+  const [extras, setExtras] = useState<string[]>(saved.layout.extras);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [activePlatforms, setActivePlatforms] = useState<string[]>(() => [
+    ...Object.keys(saved.social), ...Object.keys(saved.channels),
   ]);
   const [recurringSlots, setRecurringSlots] = useState(workspace.recurringSlots);
 
@@ -164,9 +170,12 @@ export function NodeWorkspace({
   const isDesktop = useIsDesktop();
   const now = useNow();
 
-  const [social, setSocial] = useState<Partial<Record<PlatformId, SocialSession>>>(saved.social);
-  const [channel, setChannel] = useState<Channel | null>(saved.youtube);
-  useEffect(() => saveAccounts(uid, { youtube: channel, social }), [uid, channel, social]);
+  const [social, setSocial] = useState<Record<string, SocialSession>>(saved.social);
+  const [channels, setChannels] = useState<Record<string, Channel>>(saved.channels);
+  useEffect(
+    () => saveAccounts(uid, { channels, social, layout: { extras, positions } }),
+    [uid, channels, social, extras, positions],
+  );
   // Keep renewable accounts (TikTok) fresh, so a long queue does not stop when the day-long token ends.
   const socialNow = useRef(social);
   socialNow.current = social;
@@ -176,7 +185,7 @@ export function NodeWorkspace({
       if (busy) return;
       busy = true;
       try {
-        for (const [platform, account] of Object.entries(socialNow.current) as [PlatformId, SocialSession][]) {
+        for (const [platform, account] of Object.entries(socialNow.current)) {
           if (!account.renewUntil || account.renewUntil <= Date.now() || account.expires > Date.now() + 30 * 60000) continue;
           const fresh = await renewSocial(account);
           if (fresh) setSocial(prev => prev[platform]?.session === account.session ? { ...prev, [platform]: fresh } : prev);
@@ -193,20 +202,36 @@ export function NodeWorkspace({
     prepareGoogle();
     return () => request.current?.abort();
   }, []);
-  const connections = useMemo<Partial<Record<PlatformId, PlatformConnectionDoc>>>(() => ({
-    ...Object.fromEntries(Object.entries(social).filter(([, s]) => s && s.expires > Date.now()).map(([platform, s]) => [platform, {
-      ownerId: uid, platform: platform as PlatformId, status: 'connected', hasCredentials: true,
+  const connections = useMemo<Record<string, PlatformConnectionDoc>>(() => ({
+    ...Object.fromEntries(Object.entries(social).filter(([, s]) => s && s.expires > Date.now()).map(([key, s]) => [key, {
+      ownerId: uid, platform: platformOf(key), status: 'connected', hasCredentials: true,
       accountId: s!.accountId, accountName: s!.accountName, accountAvatar: s!.accountAvatar,
       maskedClientId: '', pages: s!.pages, selectedPageId: s!.selectedPageId, creatorInfo: s!.creatorInfo,
       tokenExpiresAt: new Date(s!.expires).toISOString(), lastError: '',
     } satisfies PlatformConnectionDoc])),
-    ...(channel ? { youtube: {
+    ...Object.fromEntries(Object.entries(channels).map(([key, channel]) => [key, {
       ownerId: uid, platform: 'youtube', status: 'connected', hasCredentials: true,
       accountId: channel.id, accountName: channel.name, accountAvatar: channel.avatar,
       maskedClientId: '', pages: [], selectedPageId: '', creatorInfo: {},
       tokenExpiresAt: new Date(channel.expires).toISOString(), lastError: '',
-    } satisfies PlatformConnectionDoc } : {}),
-  }), [channel, social, uid]);
+    } satisfies PlatformConnectionDoc])),
+  }), [channels, social, uid]);
+
+  const nodeKeys = useMemo(() => [...PLATFORM_ORDER as string[], ...extras], [extras]);
+  // The composer thinks per platform: a platform is on when any of its cards is on.
+  const activeKinds = useMemo(
+    () => PLATFORM_ORDER.filter(p => activePlatforms.some(k => platformOf(k) === p)),
+    [activePlatforms],
+  );
+  const kindConnections = useMemo(() => {
+    const out: Partial<Record<PlatformId, PlatformConnectionDoc>> = {};
+    for (const p of PLATFORM_ORDER) {
+      const keys = nodeKeys.filter(k => platformOf(k) === p);
+      const pick = keys.find(k => activePlatforms.includes(k) && connections[k]) ?? keys.find(k => connections[k]);
+      if (pick) out[p] = connections[pick];
+    }
+    return out;
+  }, [nodeKeys, activePlatforms, connections]);
 
   const queue = useAutoQueue({ uid, social, onJob: onUploaded, onJobUpdate, onNotify });
   useEffect(() => onQueueControls(queue.cancel), [onQueueControls, queue.cancel]);
@@ -216,92 +241,92 @@ export function NodeWorkspace({
     videos,
     setVideos,
     jobs,
-    activePlatforms,
-    connections,
+    activePlatforms: activeKinds,
+    connections: kindConnections,
     recurringSlots,
   });
 
-  const handleConnect = async (platform: PlatformId) => {
+  const handleConnect = async (key: string) => {
+    const platform = platformOf(key);
     if (platform !== 'youtube') {
       request.current?.abort();
       const controller = request.current = new AbortController();
-      setConnectingPlatform(platform);
+      setConnectingPlatform(key);
       setConnectError('');
       try {
         const session = await connectSocial(platform, controller.signal);
         if (controller.signal.aborted) return;
-        saveSocial(platform, session);
+        saveSocial(key, session);
         setSettingsPlatform(null);
         onNotify({ type: 'success', text: 'เชื่อม ' + session.accountName + ' แล้ว' });
       } catch (err) {
         if (controller.signal.aborted) return;
         setConnectError(err instanceof Error ? err.message : 'เชื่อมไม่สำเร็จ');
-        setSettingsPlatform(platform);
+        setSettingsPlatform(key);
       } finally {
         if (!controller.signal.aborted) setConnectingPlatform(null);
       }
       return;
     }
-    if (connectingPlatform === 'youtube') return;
+    if (connectingPlatform && platformOf(connectingPlatform) === 'youtube') return;
     request.current?.abort();
-    setChannel(null);
-    const others = activePlatforms.filter((p) => p !== 'youtube' && connections[p]);
+    setChannels(prev => Object.fromEntries(Object.entries(prev).filter(([k]) => k !== key)));
+    const others = activePlatforms.filter((k) => k !== key && connections[k]);
     setActivePlatforms(others);
     onSaveWorkspace({ activePlatforms: others });
     const controller = request.current = new AbortController();
-    setConnectingPlatform(platform);
+    setConnectingPlatform(key);
     setConnectError('');
     try {
       const next = await authorizeChannel(controller.signal);
       if (controller.signal.aborted) return;
-      setChannel(next);
-      setActivePlatforms([...others, 'youtube']);
-      onSaveWorkspace({ activePlatforms: [...others, 'youtube'] });
+      setChannels(prev => ({ ...prev, [key]: next }));
+      setActivePlatforms([...others, key]);
+      onSaveWorkspace({ activePlatforms: [...others, key] });
       setSettingsPlatform(null);
       onNotify({ type: 'success', text: 'เชื่อมช่อง ' + next.name + ' แล้ว' });
     } catch (err) {
       if (controller.signal.aborted) return;
       const text = err instanceof YouTubeError ? err.message : 'เชื่อม YouTube ไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วลองใหม่';
       setConnectError(text);
-      setSettingsPlatform('youtube');
+      setSettingsPlatform(key);
     } finally {
       if (!controller.signal.aborted) setConnectingPlatform(null);
     }
   };
 
-  const removeActive = (platform: PlatformId) => setActivePlatforms((prev) => {
-    const next = prev.filter((p) => p !== platform);
+  const removeActive = (key: string) => setActivePlatforms((prev) => {
+    const next = prev.filter((p) => p !== key);
     onSaveWorkspace({ activePlatforms: next });
     return next;
   });
 
-  const saveSocial = (platform: PlatformId, session?: SocialSession) => {
-    setSocial((prev) => ({ ...prev, [platform]: session }));
-    if (!session) return removeActive(platform);
-    const next = [...activePlatforms.filter((p) => p !== platform), platform];
+  const saveSocial = (key: string, session?: SocialSession) => {
+    setSocial((prev) => session ? { ...prev, [key]: session } : Object.fromEntries(Object.entries(prev).filter(([k]) => k !== key)));
+    if (!session) return removeActive(key);
+    const next = [...activePlatforms.filter((p) => p !== key), key];
     setActivePlatforms(next);
     onSaveWorkspace({ activePlatforms: next });
   };
 
-  const disconnect = () => {
+  const disconnect = (key = 'youtube') => {
     request.current?.abort();
-    setChannel(null);
+    setChannels(prev => Object.fromEntries(Object.entries(prev).filter(([k]) => k !== key)));
     setConnectingPlatform(null);
     setConnectError('');
-    removeActive('youtube');
+    removeActive(key);
     setSettingsPlatform(null);
   };
   useEffect(() => {
-    if (!channel) return;
-    const timer = setTimeout(() => {
+    const timers = Object.entries(channels).map(([key, channel]) => setTimeout(() => {
       if (!pendingSubmission) {
-        disconnect();
+        disconnect(key);
         setConnectError('สิทธิ์หมดอายุ กรุณาเชื่อมช่องอีกครั้ง');
-        setSettingsPlatform('youtube');
+        setSettingsPlatform(key);
       }
-    }, Math.max(0, channel.expires - Date.now()));
-    return () => clearTimeout(timer);
-  }, [channel, pendingSubmission]);
+    }, Math.max(0, channel.expires - Date.now())));
+    return () => timers.forEach(clearTimeout);
+  }, [channels, pendingSubmission]);
 
   const badge = remaining || composer.selected.length || queue.waiting;
   useEffect(() => {
@@ -317,15 +342,15 @@ export function NodeWorkspace({
     [onSaveWorkspace],
   );
 
-  const handleTogglePlatform = (platform: PlatformId) => {
-    const conn = connections[platform];
+  const handleTogglePlatform = (key: string) => {
+    const conn = connections[key];
     if (conn?.status !== 'connected') {
-      void handleConnect(platform);
+      void handleConnect(key);
       return;
     }
-    const next = activePlatforms.includes(platform)
-      ? activePlatforms.filter((p) => p !== platform)
-      : [...activePlatforms, platform];
+    const next = activePlatforms.includes(key)
+      ? activePlatforms.filter((p) => p !== key)
+      : [...activePlatforms, key];
     setActivePlatforms(next);
     onSaveWorkspace({ activePlatforms: next });
   };
@@ -337,7 +362,7 @@ export function NodeWorkspace({
       return;
     }
     if (next.step === 'platform') {
-      const ready = PLATFORM_ORDER.find((p) => connections[p]);
+      const ready = nodeKeys.find((k) => connections[k]);
       if (ready) handleTogglePlatform(ready);
       else void handleConnect('youtube');
       return;
@@ -370,16 +395,84 @@ export function NodeWorkspace({
     return map;
   }, [jobs]);
 
-  const platformProps = (platform: PlatformId) => ({
-    platform,
-    connection: connections[platform],
-    connecting: connectingPlatform === platform,
-    active: activePlatforms.includes(platform),
+  const offsetFrom = (key: string, step: number): NodePosition => {
+    const base = positions[key] || positions[platformOf(key)] || { x: 0, y: 0 };
+    return { x: base.x + 40 * step, y: base.y + 60 * step };
+  };
+
+  /** Makes a new card of the same platform. It starts without an account. */
+  const duplicateNodes = (keys: string[], step = 1) => {
+    const taken = new Set(extras);
+    const made: string[] = [];
+    const newPositions: Record<string, NodePosition> = {};
+    keys.forEach((key) => {
+      const platform = platformOf(key);
+      let n = 2;
+      while (taken.has(platform + '#' + n)) n += 1;
+      const next = platform + '#' + n;
+      taken.add(next);
+      made.push(next);
+      newPositions[next] = offsetFrom(key, step);
+    });
+    if (!made.length) return;
+    setExtras(prev => [...prev, ...made]);
+    setPositions(prev => ({ ...prev, ...newPositions }));
+    setSelectedIds(made);
+  };
+
+  const removeNodes = (keys: string[]) => {
+    const gone = keys.filter(k => extras.includes(k));
+    if (!gone.length) return;
+    setExtras(prev => prev.filter(k => !gone.includes(k)));
+    setPositions(prev => Object.fromEntries(Object.entries(prev).filter(([k]) => !gone.includes(k))));
+    setSocial(prev => Object.fromEntries(Object.entries(prev).filter(([k]) => !gone.includes(k))));
+    setChannels(prev => Object.fromEntries(Object.entries(prev).filter(([k]) => !gone.includes(k))));
+    setActivePlatforms(prev => {
+      const next = prev.filter(k => !gone.includes(k));
+      onSaveWorkspace({ activePlatforms: next });
+      return next;
+    });
+    setSelectedIds(prev => prev.filter(k => !gone.includes(k)));
+    setSettingsPlatform(prev => prev && gone.includes(prev) ? null : prev);
+  };
+
+  // Ctrl+C / Ctrl+V on the canvas copy the selected platform cards (not while typing).
+  const copied = useRef<string[]>([]);
+  const pastes = useRef(0);
+  const selectedNow = useRef<string[]>([]);
+  selectedNow.current = selectedIds;
+  const duplicateRef = useRef(duplicateNodes);
+  duplicateRef.current = duplicateNodes;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.closest('input, textarea, select, [contenteditable="true"]') || window.getSelection()?.toString())) return;
+      const key = e.key.toLowerCase();
+      if (key === 'c') {
+        const cards = selectedNow.current.filter(k => k !== 'video');
+        if (cards.length) { copied.current = cards; pastes.current = 0; }
+      } else if (key === 'v') {
+        if (copied.current.length) { e.preventDefault(); pastes.current += 1; duplicateRef.current(copied.current, pastes.current); }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const platformProps = (key: string) => ({
+    platform: platformOf(key),
+    nodeKey: key,
+    connection: connections[key],
+    connecting: connectingPlatform === key,
+    active: activePlatforms.includes(key),
     onConnect: handleConnect,
     onToggle: handleTogglePlatform,
-    onOpenSettings: (p: PlatformId) => { setConnectError(''); setSettingsPlatform(p); },
+    onOpenSettings: (k: string) => { setConnectError(''); setSettingsPlatform(k); },
     onSelectFacebookPage: (pageId: string) =>
-      setSocial((prev) => prev.facebook ? { ...prev, facebook: { ...prev.facebook, selectedPageId: pageId } } : prev),
+      setSocial((prev) => prev[key] ? { ...prev, [key]: { ...prev[key], selectedPageId: pageId } } : prev),
+    onDuplicate: (k: string) => duplicateNodes([k]),
+    onRemoveNode: (k: string) => removeNodes([k]),
   });
 
   const flowNodes: AnyFlowNode[] = [
@@ -389,18 +482,22 @@ export function NodeWorkspace({
       width: 470,
       initialHeight: 420,
       position: positions.video,
+      deletable: false,
+      selected: selectedIds.includes('video'),
       data: { c: composer, onTogglePlatform: handleTogglePlatform, onLaunch: handleLaunch },
     },
-    ...PLATFORM_ORDER.map(
-      (platform): PlatformFlowNode => ({
-        id: platform,
+    ...nodeKeys.map(
+      (key): PlatformFlowNode => ({
+        id: key,
         type: 'platformNode',
         width: 270,
         initialHeight: 200,
-        position: positions[platform],
+        position: positions[key] || offsetFrom(key, 1),
+        deletable: extras.includes(key),
+        selected: selectedIds.includes(key),
         data: {
-          ...platformProps(platform),
-          side: platform === 'facebook' || platform === 'instagram' ? 'left' : 'right',
+          ...platformProps(key),
+          side: platformOf(key) === 'facebook' || platformOf(key) === 'instagram' ? 'left' : 'right',
         },
       }),
     ),
@@ -408,7 +505,7 @@ export function NodeWorkspace({
 
   const handleRemoveEdge = useCallback(
     (edgeId: string) => {
-      const plat = edgeId.replace('edge-', '') as PlatformId;
+      const plat = edgeId.replace('edge-', '');
       setActivePlatforms((prev) => {
         const next = prev.filter((p) => p !== plat);
         onSaveWorkspace({ activePlatforms: next });
@@ -420,8 +517,8 @@ export function NodeWorkspace({
 
   const flowEdges: Edge[] = useMemo(() => {
     return activePlatforms.map((plat) => {
-      const sideHandle = plat === 'facebook' || plat === 'instagram' ? 'source-left' : 'source-right';
-      const visuals = edgeStateByPlatform[plat] || { color: '#FFFFFF', speed: 6 };
+      const sideHandle = ['facebook', 'instagram'].includes(platformOf(plat)) ? 'source-left' : 'source-right';
+      const visuals = edgeStateByPlatform[platformOf(plat)] || { color: '#FFFFFF', speed: 6 };
       return {
         id: `edge-${plat}`,
         source: 'video',
@@ -439,8 +536,11 @@ export function NodeWorkspace({
       const updated = changes.applyTo(flowNodes);
       const nextPositions = { ...positions };
       let changed = false;
+      const chosen = updated.filter((n) => n.selected).map((n) => n.id);
+      setSelectedIds((prev) => prev.length === chosen.length && prev.every((id, i) => id === chosen[i]) ? prev : chosen);
+      removeNodes(flowNodes.filter((n) => !updated.some((u) => u.id === n.id)).map((n) => n.id));
       for (const n of updated) {
-        const key = n.id as keyof WorkspaceDoc['nodePositions'];
+        const key = n.id;
         if (
           nextPositions[key] &&
           (nextPositions[key].x !== n.position.x || nextPositions[key].y !== n.position.y)
@@ -459,12 +559,12 @@ export function NodeWorkspace({
 
   const handleConnectEdge = useCallback(
     (connection: Connection) => {
-      const target = connection.target as PlatformId;
-      if (!PLATFORM_ORDER.includes(target)) return;
+      const target = connection.target;
+      if (!nodeKeys.includes(target)) return;
       if (connections[target]?.status !== 'connected') {
         onNotify({
           type: 'error',
-          text: `เชื่อมต่อบัญชี ${PLATFORM_LABELS[target]} ก่อน จึงจะลากเส้นเชื่อมได้`,
+          text: `เชื่อมต่อบัญชี ${PLATFORM_LABELS[platformOf(target)]} ก่อน จึงจะลากเส้นเชื่อมได้`,
         });
         return;
       }
@@ -475,12 +575,12 @@ export function NodeWorkspace({
         return next;
       });
     },
-    [connections, onNotify, onSaveWorkspace],
+    [connections, nodeKeys, onNotify, onSaveWorkspace],
   );
 
   const handleEdgesDelete = useCallback(
     (deleted: Edge[]) => {
-      const removedPlatforms = new Set(deleted.map((e) => e.target as PlatformId));
+      const removedPlatforms = new Set(deleted.map((e) => e.target));
       setActivePlatforms((prev) => {
         const next = prev.filter((p) => !removedPlatforms.has(p));
         onSaveWorkspace({ activePlatforms: next });
@@ -494,7 +594,7 @@ export function NodeWorkspace({
     <VideoComposerPanel
       c={composer}
       onChangeRecurringSlots={handleChangeRecurringSlots}
-      onRefreshTikTokCreatorInfo={() => setSettingsPlatform('tiktok')}
+      onRefreshTikTokCreatorInfo={() => setSettingsPlatform(nodeKeys.find((k) => platformOf(k) === 'tiktok' && activePlatforms.includes(k)) || 'tiktok')}
     />
   );
 
@@ -516,8 +616,14 @@ export function NodeWorkspace({
               onEdgesDelete={handleEdgesDelete}
               isValidConnection={(conn) =>
                 conn.source === 'video' &&
-                connections[conn.target as PlatformId]?.status === 'connected'
+                connections[conn.target]?.status === 'connected'
               }
+              selectionOnDrag
+              panOnDrag={[1, 2]}
+              panActivationKeyCode="Space"
+              selectionMode={SelectionMode.Partial}
+              multiSelectionKeyCode={['Shift', 'Control', 'Meta']}
+              deleteKeyCode={['Delete', 'Backspace']}
               fitView
               fitViewOptions={{ padding: '3%', maxZoom: 1.1 }}
               minZoom={0.4}
@@ -539,7 +645,7 @@ export function NodeWorkspace({
             </section>
             <section className="sheet overflow-hidden">{panel}</section>
             <section className="space-y-3">
-              {PLATFORM_ORDER.map((p) => (
+              {nodeKeys.map((p) => (
                 <div key={p} className="sheet">
                   <PlatformCard {...platformProps(p)} />
                 </div>
@@ -568,13 +674,14 @@ export function NodeWorkspace({
 
       {settingsPlatform && (
         <PlatformSettingsDrawer
-          platform={settingsPlatform}
+          platform={platformOf(settingsPlatform)}
+          nodeKey={settingsPlatform}
           connection={connections[settingsPlatform]}
           error={connectError}
           busy={!!connectingPlatform}
           onClose={() => { setSettingsPlatform(null); setConnectError(''); }}
           onConnect={handleConnect}
-          onDisconnect={disconnect}
+          onDisconnect={() => disconnect(settingsPlatform)}
           session={social[settingsPlatform]} onRemoveSocial={() => saveSocial(settingsPlatform, undefined)}
           caption={composer.globalContent.caption}
           video={composer.selected[0]}
@@ -583,21 +690,21 @@ export function NodeWorkspace({
 
       {/* Pre-Publish Confirmation Summary Modal */}
       {pendingSubmission && <PublishConfirmModal
-        channel={channel}
+        channels={channels}
         social={social}
         targets={activePlatforms.filter((p) => connections[p])}
         onRemaining={setRemaining}
         onUploaded={onUploaded}
         onEnqueue={queue.enqueue}
         onSent={composer.clearSent}
-        onReconnect={() => { setPendingSubmission(null); disconnect(); setSettingsPlatform("youtube"); }}
+        onReconnect={() => { setPendingSubmission(null); const key = activePlatforms.find((k) => platformOf(k) === 'youtube') || 'youtube'; disconnect(key); setSettingsPlatform(key); }}
         submission={pendingSubmission}
         uid={uid}
         onClose={() => setPendingSubmission(null)}
         onSuccess={(msg) => {
           setPendingSubmission(null);
           composer.resetAfterPublish();
-          setLaunched({ text: msg, platforms: activePlatforms });
+          setLaunched({ text: msg, platforms: [...new Set(activePlatforms.map(platformOf))] });
         }}
       />}
     </Sky>

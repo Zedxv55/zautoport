@@ -22,10 +22,14 @@ export interface NodePosition {
   y: number;
 }
 
+/** A card on the canvas: a platform name ('youtube') or a copy of it ('youtube#2'). */
+export type NodeKey = string;
+export const platformOf = (key: NodeKey): PlatformId => key.split('#')[0] as PlatformId;
+
 export interface WorkspaceDoc {
   ownerId: string;
-  nodePositions: Record<'video' | PlatformId, NodePosition>;
-  activePlatforms: PlatformId[];
+  nodePositions: Record<string, NodePosition>;
+  activePlatforms: NodeKey[];
   viewport: {
     x: number;
     y: number;

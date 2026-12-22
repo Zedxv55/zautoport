@@ -55,7 +55,7 @@ export async function postToSocial(
   const session = account.session;
 
   if (platform === 'facebook') {
-    const pageId = options.facebookPageId || account.selectedPageId;
+    const pageId = account.selectedPageId || options.facebookPageId;
     const { token } = await send('facebook/token', { session, pageId }, signal);
     const form = new FormData();
     form.set('access_token', token);
